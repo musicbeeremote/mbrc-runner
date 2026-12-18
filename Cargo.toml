@@ -1,0 +1,18 @@
+[package]
+name = "mbrc-runner"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/musicbeeremote/mbrc-runner"
+description = "Plan incremental source synchronization for Windows VM builds"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
