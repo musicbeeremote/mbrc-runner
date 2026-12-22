@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 import re
 import shutil
@@ -43,6 +44,39 @@ def make_installer(source, output, version):
     ], check=True)
 
 
+def write_notices(stage, platform):
+    target = "x86_64-pc-windows-msvc" if platform == "windows" else "x86_64-unknown-linux-gnu"
+    metadata = json.loads(subprocess.check_output([
+        "cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target,
+    ], cwd=ROOT))
+    crates = {
+        f"{pkg['name']} v{pkg['version']}": pkg
+        for pkg in metadata["packages"] if pkg["source"]
+    }
+    tree = subprocess.check_output([
+        "cargo", "tree", "--locked", "--target", target, "--edges", "normal",
+        "--prefix", "none", "--format", "{p}", "--no-dedupe",
+    ], cwd=ROOT, text=True)
+    names = sorted({line.removesuffix(" (proc-macro)") for line in tree.splitlines()[1:]})
+    if not names:
+        raise SystemExit("Empty dependency list")
+    with (stage / "THIRD-PARTY-NOTICES.txt").open("w", encoding="utf-8", newline="\n") as out:
+        for name in names:
+            pkg = crates[name]
+            directory = Path(pkg["manifest_path"]).parent
+            files = sorted(
+                f for f in directory.iterdir()
+                if f.is_file() and f.name.upper().startswith(
+                    ("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT", "UNLICENSE")
+                )
+            )
+            if not files:
+                raise SystemExit(f"Missing license text for {name}")
+            print(name, pkg["license"], sep="  ", file=out)
+            for file in files:
+                print(file.name, file.read_text(encoding="utf-8"), sep="\n", file=out)
+
+
 def package(platform, binary, dist, version):
     windows = platform == "windows"
     name = f"mbrc-runner-{version}-{platform}-x86_64"
@@ -51,6 +85,7 @@ def package(platform, binary, dist, version):
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp) / name
         stage.mkdir()
+        write_notices(stage, platform)
         shutil.copy2(binary, stage / executable)
         for file in COMMON + (WINDOWS if windows else []):
             dest = stage / file

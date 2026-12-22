@@ -80,6 +80,7 @@ jobs:
           mkdir unpacked
           tar -xzf target/dist/*.tar.gz -C unpacked
           cmp "$BINARY" unpacked/*/mbrc-runner
+          grep -q "aws-lc-sys v" unpacked/*/THIRD-PARTY-NOTICES.txt
           clients=(unpacked/*/mbrc-runner)
           "${clients[0]}" --version
       - name: Smoke test Windows packages
