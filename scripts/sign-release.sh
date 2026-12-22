@@ -14,7 +14,15 @@ case "$mode" in
     minisign -G -W -p "$pub" -s "$key" >/dev/null
     ;;
   release)
-    cp release/minisign.pub "$pub"
+    active=$(<release/keys/active)
+    [[ "$active" =~ ^release-[123]$ ]]
+    for n in 1 2 3; do
+      sed -n '2p' "release/keys/release-$n.pub" | base64 --decode > "$work/$n.bin"
+      [[ $(wc -c < "$work/$n.bin") == 42 ]]
+      tail -c 32 "$work/$n.bin" | sha256sum >> "$work/public-hashes"
+    done
+    [[ $(sort -u "$work/public-hashes" | wc -l) == 3 ]]
+    cp "release/keys/$active.pub" "$pub"
     printf '%s' "${MINISIGN_SECRET_KEY:?}" | base64 --decode > "$key"
     test -n "${MINISIGN_PASSWORD:?}"
     ;;
