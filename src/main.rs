@@ -10,7 +10,7 @@ use std::io;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-const USAGE: &str = "mbrc-runner pair <identity> client|server\nmbrc-runner check <destination>\nmbrc-runner plan <repository> [target] [--from <base>]\nmbrc-runner stage <repository> <store> [target] [--from <base>]\nmbrc-runner sync <repository> <destination> [target]\nmbrc-runner verify <repository> <destination> [target]\nmbrc-runner cancel <destination> <job-id>\nmbrc-runner worker <root> [--profile <absolute-path>]\nmbrc-runner quic-init <identity> server|client\nmbrc-runner quic-enroll <identity> <peer-certificate> <sha256>\nmbrc-runner quic-revoke <identity>\nmbrc-runner quic-listen <ip:port> <identity> <root> [--profile <absolute-path>]\ndestination = SSH alias or quic://ip:port";
+const USAGE: &str = "mbrc-runner pair <identity> client|server\nmbrc-runner check <destination>\nmbrc-runner plan <repository> [target] [--from <base>]\nmbrc-runner stage <repository> <store> [target] [--from <base>]\nmbrc-runner sync <repository> <destination> [target]\nmbrc-runner verify <repository> <destination> [target]\nmbrc-runner cancel <destination> <job-id>\nmbrc-runner worker <root> [--profile <absolute-path>]\nmbrc-runner quic-init <identity> server|client\nmbrc-runner quic-enroll <identity> <peer-certificate> <sha256>\nmbrc-runner quic-revoke <identity>\nmbrc-runner quic-broker <ip:port> <server-identity> <loopback:port> <client-identity>\nmbrc-runner quic-listen <ip:port> <identity> <root> [--profile <absolute-path>]\ndestination = SSH alias or quic://ip:port";
 
 #[derive(Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -126,6 +126,19 @@ fn run() -> Result<(), String> {
                 quic::enroll(dir, Path::new(peer), hash.to_str().ok_or(USAGE)?)
             }
             (Some("quic-revoke"), []) => quic::revoke(dir),
+            (Some("quic-broker"), [identity, address, client]) => quic::broker(
+                repo.to_str()
+                    .ok_or(USAGE)?
+                    .parse()
+                    .map_err(|_| "invalid listen address")?,
+                Path::new(identity),
+                address
+                    .to_str()
+                    .ok_or(USAGE)?
+                    .parse()
+                    .map_err(|_| "invalid builder address")?,
+                Path::new(client),
+            ),
             (Some("quic-listen"), [identity, root, options @ ..]) => {
                 let profile = match options {
                     [] => None,

@@ -100,6 +100,10 @@ mbrc-runner verify . "$MBRC_DESTINATION"
 
 ## Prepare a Windows QUIC worker
 
+For a VM that also runs MusicBee, use [separate accounts](isolation.md).
+The single-account instructions below give build scripts access to the
+listener identity and are intended only for isolated development VMs.
+
 Use a disposable VM, a dedicated standard account and a private local disk.
 Only accept trusted project code. A build runs with the worker's privileges,
 including access to its writable caches and identity. Use a separate VM for

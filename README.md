@@ -6,6 +6,8 @@ targets the [MusicBee Remote plugin](https://github.com/musicbeeremote/mbrc-plug
 The CLI reads Git objects and leaves the checkout unchanged. You can inspect
 a plan, stage a local snapshot, sync over SSH or QUIC, or run a full verification.
 
+For a VM with a media library, [separate the broker, builder and test desktop](docs/isolation.md) before running builds.
+
 [Set up a Linux client and Windows worker](docs/setup.md) for a new machine.
 [Verify downloads](docs/release.md), then [pair the two machines](docs/setup.md#pair-linux-and-windows-over-quic) and run `mbrc-runner check "$destination"` before sending source.
 

@@ -86,6 +86,8 @@ jobs:
       - name: Smoke test Windows packages
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          MBRC_TEST_ROLES: ${{ runner.environment }}
         run: ./scripts/test-installer.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
