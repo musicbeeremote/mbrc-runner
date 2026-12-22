@@ -67,6 +67,12 @@ jobs:
           args=()
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then args=(--tag "$GITHUB_REF_NAME"); fi
           python scripts/package.py "$PLATFORM" "$BINARY" "${args[@]}"
+      - name: Test release key rotation
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          bash scripts/test-signing.sh
       - name: Smoke test Linux archive
         if: runner.os == 'Linux'
         run: |
@@ -74,6 +80,7 @@ jobs:
           mkdir unpacked
           tar -xzf target/dist/*.tar.gz -C unpacked
           cmp "$BINARY" unpacked/*/mbrc-runner
+          grep -q "aws-lc-sys v" unpacked/*/THIRD-PARTY-NOTICES.txt
           clients=(unpacked/*/mbrc-runner)
           "${clients[0]}" --version
       - name: Smoke test Windows packages

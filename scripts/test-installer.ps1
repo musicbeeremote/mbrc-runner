@@ -10,8 +10,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Binary failed' }
 Expand-Archive $zip.FullName -DestinationPath 'target/unpacked'
 $portable = Get-Item 'target/unpacked/*/mbrc-runner.exe'
 if ((Get-FileHash $portable.FullName).Hash -ne $hash) { throw 'Portable binary mismatch' }
+$notices = Join-Path $portable.DirectoryName 'THIRD-PARTY-NOTICES.txt'
+if (!(Select-String -Path $notices -SimpleMatch 'aws-lc-sys v' -Quiet)) { throw 'Missing license notices' }
 $process = Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru
 if ($process.ExitCode -ne 0) { throw 'Installation failed' }
+if ((Get-FileHash "$root\THIRD-PARTY-NOTICES.txt").Hash -ne (Get-FileHash $notices).Hash) { throw 'Notice mismatch' }
 if ((Get-FileHash "$root\mbrc-runner.exe").Hash -ne $hash) { throw 'Installed binary mismatch' }
 if ((& "$root\mbrc-runner.exe" --version) -ne $version) { throw 'Version mismatch' }
 if ((Get-ItemProperty $registry).DisplayVersion -ne $version.Split(' ')[1]) { throw 'Registry mismatch' }
