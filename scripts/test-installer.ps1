@@ -1,0 +1,24 @@
+$ErrorActionPreference = 'Stop'
+$root = Join-Path $env:ProgramFiles 'MusicBee Remote Runner'
+$registry = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\mbrc-runner'
+if ((Test-Path $root) -or (Test-Path $registry)) { throw 'Existing installation' }
+$installer = Get-Item 'target/dist/*-setup.exe'
+$zip = Get-Item 'target/dist/*.zip'
+$hash = (Get-FileHash $env:BINARY).Hash
+$version = & $env:BINARY --version
+if ($LASTEXITCODE -ne 0) { throw 'Binary failed' }
+Expand-Archive $zip.FullName -DestinationPath 'target/unpacked'
+$portable = Get-Item 'target/unpacked/*/mbrc-runner.exe'
+if ((Get-FileHash $portable.FullName).Hash -ne $hash) { throw 'Portable binary mismatch' }
+$process = Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru
+if ($process.ExitCode -ne 0) { throw 'Installation failed' }
+if ((Get-FileHash "$root\mbrc-runner.exe").Hash -ne $hash) { throw 'Installed binary mismatch' }
+if ((& "$root\mbrc-runner.exe" --version) -ne $version) { throw 'Version mismatch' }
+if ((Get-ItemProperty $registry).DisplayVersion -ne $version.Split(' ')[1]) { throw 'Registry mismatch' }
+foreach ($path in 'profiles\plugin.ps1', 'scripts\install-worker.ps1', 'scripts\register-quic.ps1', 'docs\setup.md') {
+    if ((Get-FileHash "$root\$path").Hash -ne (Get-FileHash $path).Hash) { throw "File mismatch $path" }
+}
+Set-Content "$root\profiles\tools.txt" 'synthetic'
+$process = Start-Process "$root\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+if ($process.ExitCode -ne 0 -or (Test-Path $registry) -or (Test-Path "$root\mbrc-runner.exe")) { throw 'Uninstall failed' }
+if ((Get-Content "$root\profiles\tools.txt") -ne 'synthetic') { throw 'Operator settings removed' }

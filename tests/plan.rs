@@ -102,3 +102,493 @@ fn invalid_requests_emit_no_plan() {
         assert!(output.stdout.is_empty());
     }
 }
+
+fn stage(repo: &Path, store: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_mbrc-runner"))
+        .arg("stage")
+        .arg(repo)
+        .arg(store)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn staged(repo: &Path, store: &Path, args: &[&str]) -> (std::path::PathBuf, Value) {
+    let output = stage(repo, store, args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let pointer: Value =
+        serde_json::from_slice(&fs::read(store.join("current.json")).unwrap()).unwrap();
+    assert_eq!(report["generation"], pointer["generation"]);
+    (store.join(report["generation"].as_str().unwrap()), report)
+}
+
+#[test]
+fn incremental_matches_clean_and_preserves_base() {
+    let repo = fixture();
+    let store = tempdir().unwrap();
+    let clean = tempdir().unwrap();
+    let (base, _) = staged(repo.path(), store.path(), &["HEAD~1"]);
+    let (delta, report) = staged(repo.path(), store.path(), &["--from", "HEAD~1"]);
+    assert_eq!(report["reused"], 1);
+    assert_eq!(report["written"], 2);
+    let (full, _) = staged(repo.path(), clean.path(), &[]);
+    assert_eq!(fs::read(delta.join("stable")).unwrap(), b"1");
+    assert_eq!(fs::read_dir(&delta).unwrap().count(), 3);
+    for entry in fs::read_dir(full).unwrap() {
+        let entry = entry.unwrap();
+        assert_eq!(
+            fs::read(entry.path()).unwrap(),
+            fs::read(delta.join(entry.file_name())).unwrap()
+        );
+    }
+    assert!(base.join("removed").exists());
+    let (_, fallback) = staged(repo.path(), store.path(), &["--from", "HEAD~1"]);
+    assert_eq!(fallback["reused"], 0);
+}
+
+#[test]
+fn failed_delta_does_not_publish_partial_tree() {
+    let repo = fixture();
+    let store = tempdir().unwrap();
+    let (base, _) = staged(repo.path(), store.path(), &["HEAD~1"]);
+    let pointer = store.path().join("current.json");
+    let before = fs::read(&pointer).unwrap();
+    fs::write(base.join("stable"), "X").unwrap();
+    let output = stage(repo.path(), store.path(), &["--from", "HEAD~1"]);
+    assert!(!output.status.success());
+    assert_eq!(before, fs::read(pointer).unwrap());
+    assert_eq!(fs::read(base.join("changed")).unwrap(), b"3");
+    staged(repo.path(), store.path(), &[]);
+}
+
+#[cfg(unix)]
+fn remote(repo: &Path, root: &Path, action: &str, target: &str, profile: Option<&Path>) -> Output {
+    use std::os::unix::fs::PermissionsExt;
+    let ssh = root.join("ssh");
+    fs::write(
+        &ssh,
+        r#"#!/bin/sh
+for last do :; done
+test "$last" = mbrc-runner-sync || exit 1
+if test -n "$PROFILE"; then
+    exec "$RUNNER" worker "$STORE" --profile "$PROFILE"
+fi
+exec "$RUNNER" worker "$STORE"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let runner = env!("CARGO_BIN_EXE_mbrc-runner");
+    Command::new(runner)
+        .env("RUNNER", runner)
+        .env("STORE", root)
+        .env("PROFILE", profile.unwrap_or(Path::new("")))
+        .env(
+            "PATH",
+            std::env::join_paths(
+                std::iter::once(root.to_owned())
+                    .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+            )
+            .unwrap(),
+        )
+        .arg(action)
+        .arg(repo)
+        .args(["test-worker", target])
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn sync_over_stdio_reuses_only_verified_content() {
+    let repo = fixture();
+    let root = tempdir().unwrap();
+    let run = |target: &str| remote(repo.path(), root.path(), "sync", target, None);
+    let sync = |target: &str| {
+        let output = run(target);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    assert_eq!(sync("HEAD~1")["written"], 3);
+    let delta = sync("HEAD");
+    assert_eq!(delta["written"], 2);
+    assert_eq!(delta["reused"], 1);
+    let snapshots = root.path().join("snapshots");
+    let path = snapshots.join(delta["generation"].as_str().unwrap());
+    assert_eq!(fs::read(path.join("stable")).unwrap(), b"1");
+    assert!(!path.join("removed").exists());
+    let pointer = snapshots.join("current.json");
+    let before = fs::read(&pointer).unwrap();
+    fs::write(path.join("stable"), "X").unwrap();
+    assert!(!run("HEAD").status.success());
+    assert_eq!(before, fs::read(pointer).unwrap());
+    fs::write(path.join("stable"), "1").unwrap();
+    assert_eq!(sync("HEAD")["written"], 0);
+}
+
+#[test]
+fn rejects_ssh_options() {
+    let output = Command::new(env!("CARGO_BIN_EXE_mbrc-runner"))
+        .args(["sync", "nonexistent-repository", "-V"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid SSH alias"));
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_requires_operator_profile_and_isolates_jobs() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = fixture();
+    let root = tempdir().unwrap();
+    let operator = tempdir().unwrap();
+    let profile = operator.path().join("profile");
+    let run = |profile: Option<&Path>| remote(repo.path(), root.path(), "verify", "HEAD", profile);
+    assert!(!run(None).status.success());
+    assert!(!root.path().join("snapshots").exists());
+    fs::write(
+        &profile,
+        r#"#!/bin/sh
+set -eu
+case "$1" in
+build)
+    test "$CARGO_BUILD_BUILD_DIR" = "$STORE/cargo-cache"
+    test "$(cat stable)" = 1
+    echo dirty > stable
+    mkdir -p build/bin/plugin/Release/net48
+    echo plugin > build/bin/plugin/Release/net48/mb_remote.dll ;;
+rust)
+    test "$(cat stable)" = dirty
+    echo 'test result: ok. 4 passed; 0 failed; 1 ignored;'
+    echo 'test result: ok. 2 passed; 0 failed; 0 ignored;' ;;
+csharp)
+    echo '  succeeded: 12'
+    echo '  skipped: 3' ;;
+*) exit 7 ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&profile, fs::Permissions::from_mode(0o700)).unwrap();
+    let output = run(Some(&profile));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let job = &report["job"];
+    assert_eq!(job["passed"], true);
+    assert_eq!(
+        job["stages"][1]["tests"],
+        json!({"passed":6,"failed":0,"skipped":1})
+    );
+    assert_eq!(job["stages"][2]["tests"]["passed"], 12);
+    assert!(
+        root.path()
+            .join(job["artifact"].as_str().unwrap())
+            .is_file()
+    );
+    assert_eq!(
+        fs::read(
+            root.path()
+                .join("snapshots")
+                .join(report["generation"].as_str().unwrap())
+                .join("stable")
+        )
+        .unwrap(),
+        b"1"
+    );
+    fs::write(&profile, "#!/bin/sh\nexit 9\n").unwrap();
+    let output = run(Some(&profile));
+    assert!(!output.status.success());
+    let fail: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_ne!(fail["job"]["id"], job["id"]);
+    assert_eq!(fail["job"]["stages"].as_array().unwrap().len(), 1);
+    assert_eq!(fail["job"]["stages"][0]["exit_code"], 9);
+    fs::write(&profile, "#!/bin/sh\nexit 0\n").unwrap();
+    let output = run(Some(&profile));
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("missing Release artifact"));
+}
+
+struct Listener(std::process::Child);
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn identity(root: &Path, role: &str) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_mbrc-runner"))
+        .arg("quic-init")
+        .arg(root)
+        .arg(role)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+fn enroll(root: &Path, peer: &Path, hash: &str) -> bool {
+    Command::new(env!("CARGO_BIN_EXE_mbrc-runner"))
+        .arg("quic-enroll")
+        .arg(root)
+        .arg(peer.join("identity.der"))
+        .arg(hash)
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+#[test]
+fn quic_requires_mutual_enrollment_and_honors_revocation() {
+    #[cfg(unix)]
+    use std::io::{BufRead, BufReader};
+    #[cfg(unix)]
+    use std::process::Stdio;
+    let runner = env!("CARGO_BIN_EXE_mbrc-runner");
+    let repo = fixture();
+    let dir = tempdir().unwrap();
+    let server = dir.path().join("server");
+    let client = dir.path().join("client");
+    let outsider = dir.path().join("outsider");
+    let store = tempdir().unwrap();
+    let server_hash = identity(&server, "server");
+    let client_hash = identity(&client, "client");
+    identity(&outsider, "client");
+    assert!(!enroll(&server, &outsider, &client_hash));
+    assert!(enroll(&server, &client, &client_hash));
+    assert!(enroll(&client, &server, &server_hash));
+    assert!(enroll(&outsider, &server, &server_hash));
+    let mut start = Command::new(runner);
+    start
+        .args(["quic-listen", "127.0.0.1:0"])
+        .arg(&server)
+        .arg(store.path());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.path().join("profile");
+        fs::write(&script, "#!/bin/sh\necho stage-started\nsleep 30\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+        start.arg("--profile").arg(script);
+    }
+    let (_listener, addr) = listen(&mut start);
+    let sync = |dir: &Path, to: &str| {
+        Command::new(runner)
+            .env("MBRC_QUIC_IDENTITY", dir)
+            .arg("sync")
+            .arg(repo.path())
+            .args([&addr, to])
+            .output()
+            .unwrap()
+    };
+    let check = |dir: &Path| {
+        Command::new(runner)
+            .env("MBRC_QUIC_IDENTITY", dir)
+            .args(["check", &addr])
+            .output()
+            .unwrap()
+    };
+    assert!(!check(&outsider).status.success());
+    let result = check(&client);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let status: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(status["worker"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(status["verification_enabled"], cfg!(unix));
+    assert!(!sync(&outsider, "HEAD").status.success());
+    assert_eq!(store.path().read_dir().unwrap().count(), 0);
+    for (to, count) in [("HEAD~1", 3), ("HEAD", 2), ("HEAD", 0)] {
+        let output = sync(&client, to);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap()["written"],
+            count
+        );
+    }
+    #[cfg(unix)]
+    {
+        let mut job = Command::new(runner)
+            .env("MBRC_QUIC_IDENTITY", &client)
+            .arg("verify")
+            .arg(repo.path())
+            .arg(&addr)
+            .stderr(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut events = BufReader::new(job.stderr.take().unwrap()).lines();
+        let event = events.next().unwrap().unwrap();
+        let id = event.strip_prefix("Job ").unwrap();
+        assert_eq!(events.next().unwrap().unwrap(), "Running build");
+        assert_eq!(events.next().unwrap().unwrap(), "stage-started");
+        let cancel = Command::new(runner)
+            .env("MBRC_QUIC_IDENTITY", &client)
+            .arg("cancel")
+            .arg(&addr)
+            .arg(id)
+            .output()
+            .unwrap();
+        assert!(
+            cancel.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cancel.stderr)
+        );
+        let result = job.wait_with_output().unwrap();
+        assert!(!result.status.success());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&result.stdout).unwrap()["job"]["stages"][0]["cancelled"],
+            true
+        );
+    }
+    assert!(
+        Command::new(runner)
+            .arg("quic-revoke")
+            .arg(&server)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(!check(&client).status.success());
+    assert!(!sync(&client, "HEAD").status.success());
+}
+
+fn listen(start: &mut Command) -> (Listener, String) {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    let mut listener = Listener(start.stderr(Stdio::piped()).spawn().unwrap());
+    let mut logs = BufReader::new(listener.0.stderr.as_mut().unwrap());
+    let mut line = String::new();
+    logs.read_line(&mut line).unwrap();
+    let addr = format!(
+        "quic://{}",
+        line.trim()
+            .strip_prefix("Listening on ")
+            .unwrap_or_else(|| panic!("{line}"))
+    );
+    (listener, addr)
+}
+
+#[test]
+fn expired_client_cannot_publish_even_when_enrolled() {
+    use sha2::{Digest, Sha256};
+    let dir = tempdir().unwrap();
+    let server = dir.path().join("server");
+    let client = dir.path().join("client");
+    let server_hash = identity(&server, "server");
+    fs::create_dir(&client).unwrap();
+    let key = rcgen::KeyPair::generate().unwrap();
+    let mut params = rcgen::CertificateParams::new(vec!["client.mbrc.invalid".into()]).unwrap();
+    params.not_before = time::OffsetDateTime::now_utc() - time::Duration::days(2);
+    params.not_after = time::OffsetDateTime::now_utc() - time::Duration::days(1);
+    params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
+    let cert = params.self_signed(&key).unwrap();
+    fs::write(client.join("identity.key"), key.serialize_der()).unwrap();
+    fs::write(client.join("identity.der"), cert.der()).unwrap();
+    let hash = format!("{:x}", Sha256::digest(cert.der()));
+    assert!(enroll(&client, &server, &server_hash));
+    assert!(enroll(&server, &client, &hash));
+    let store = tempdir().unwrap();
+    let repo = fixture();
+    let runner = env!("CARGO_BIN_EXE_mbrc-runner");
+    let (_listener, addr) = listen(
+        Command::new(runner)
+            .args(["quic-listen", "127.0.0.1:0"])
+            .arg(&server)
+            .arg(store.path()),
+    );
+    let output = Command::new(runner)
+        .env("MBRC_QUIC_IDENTITY", &client)
+        .arg("sync")
+        .arg(repo.path())
+        .arg(addr)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(store.path().read_dir().unwrap().count(), 0);
+}
+
+#[test]
+fn version_matches_package() {
+    for flag in ["--version", "-V"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mbrc-runner"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim(),
+            concat!("mbrc-runner ", env!("CARGO_PKG_VERSION"))
+        );
+    }
+}
+
+#[test]
+fn pairing_requires_confirmed_matching_roles_and_preserves_existing_trust() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::io::Write;
+    use std::process::Stdio;
+    let root = tempdir().unwrap();
+    let client = root.path().join("client");
+    let server = root.path().join("server");
+    let other = root.path().join("other");
+    identity(&server, "server");
+    identity(&client, "client");
+    identity(&other, "client");
+    let pair = |local: &Path, role: &str, peer: &Path, answer: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_mbrc-runner"))
+            .arg("pair")
+            .arg(local)
+            .arg(role)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let data = STANDARD.encode(fs::read(peer.join("identity.der")).unwrap());
+        let _ = writeln!(child.stdin.take().unwrap(), "{data}\n{answer}");
+        child.wait_with_output().unwrap()
+    };
+    assert!(!pair(&client, "client", &server, "no").status.success());
+    assert!(!pair(&client, "client", &other, "trust").status.success());
+    assert!(!client.join("peer.der").exists());
+    let a = pair(&client, "client", &server, "trust");
+    let b = pair(&server, "server", &client, "trust");
+    assert!(a.status.success(), "{}", String::from_utf8_lossy(&a.stderr));
+    assert!(b.status.success(), "{}", String::from_utf8_lossy(&b.stderr));
+    assert_eq!(a.stderr, b.stderr);
+    assert_eq!(
+        STANDARD
+            .decode(String::from_utf8(a.stdout).unwrap().trim())
+            .unwrap(),
+        fs::read(client.join("identity.der")).unwrap()
+    );
+    assert!(!pair(&server, "server", &other, "trust").status.success());
+    assert_eq!(
+        fs::read(server.join("peer.der")).unwrap(),
+        fs::read(client.join("identity.der")).unwrap()
+    );
+}

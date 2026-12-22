@@ -1,0 +1,379 @@
+use crate::stage::{self, Result};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use quinn::{
+    Connection, Endpoint,
+    crypto::rustls::{QuicClientConfig, QuicServerConfig},
+};
+use rustls::{
+    RootCertStore,
+    pki_types::{CertificateDer, PrivateKeyDer},
+};
+use sha2::{Digest, Sha256};
+use std::{
+    env, fs,
+    io::{self, Read, Write},
+    net::SocketAddr,
+    path::Path,
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{runtime::Runtime, time::timeout};
+use tokio_util::io::SyncIoBridge;
+
+const ALPN: &[u8] = b"mbrc-runner/1";
+const NAME: &str = "worker.mbrc.invalid";
+const HANDSHAKE: Duration = Duration::from_secs(10);
+
+fn fingerprint(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+pub fn init(dir: &Path, role: &str) -> Result<()> {
+    let cert = create(dir, role)?;
+    println!("{}", fingerprint(&cert));
+    Ok(())
+}
+
+fn create(dir: &Path, role: &str) -> Result<Vec<u8>> {
+    let (name, usage) = match role {
+        "server" => (NAME, rcgen::ExtendedKeyUsagePurpose::ServerAuth),
+        "client" => (
+            "client.mbrc.invalid",
+            rcgen::ExtendedKeyUsagePurpose::ClientAuth,
+        ),
+        _ => return Err("expected server or client".into()),
+    };
+    let mut params = rcgen::CertificateParams::new(vec![name.into()])?;
+    let now = time::OffsetDateTime::now_utc();
+    params.not_before = now - time::Duration::minutes(5);
+    params.not_after = now + time::Duration::days(90);
+    params.extended_key_usages = vec![usage];
+    let key = rcgen::KeyPair::generate()?;
+    let cert = params.self_signed(&key)?;
+    let builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = builder;
+        builder.mode(0o700).create(dir)?;
+    }
+    #[cfg(not(unix))]
+    builder.create(dir)?;
+    let mut opts = fs::OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(dir.join("identity.key"))?
+        .write_all(&key.serialize_der())?;
+    fs::write(dir.join("identity.der"), cert.der())?;
+    Ok(cert.der().to_vec())
+}
+
+fn pin(dir: &Path, peer: &[u8]) -> Result<()> {
+    roots(peer.to_vec().into())?;
+    if peer == fs::read(dir.join("identity.der"))? {
+        return Err("cannot enroll self".into());
+    }
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    temp.write_all(peer)?;
+    temp.persist_noclobber(dir.join("peer.der"))?;
+    Ok(())
+}
+
+pub fn enroll(dir: &Path, file: &Path, expected: &str) -> Result<()> {
+    let peer = fs::read(file)?;
+    if !fingerprint(&peer).eq_ignore_ascii_case(expected) {
+        return Err("peer fingerprint mismatch".into());
+    }
+    pin(dir, &peer)
+}
+
+fn pairing_fingerprints(local: &[u8], peer: &[u8]) -> String {
+    let mut hashes = [fingerprint(local), fingerprint(peer)];
+    hashes.sort();
+    hashes
+        .map(|hash| {
+            (0..64)
+                .step_by(8)
+                .map(|start| &hash[start..start + 8])
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .join("\n")
+}
+
+fn prompt(deadline: std::time::Instant) -> Result<String> {
+    let mut input = String::new();
+    io::stdin().read_line(&mut input)?;
+    if std::time::Instant::now() >= deadline {
+        return Err("pairing expired, restart pair".into());
+    }
+    Ok(input.trim().into())
+}
+
+fn validate_role(bytes: &[u8], server: bool) -> Result<()> {
+    use rustls::client::danger::ServerCertVerifier;
+    let cert = CertificateDer::from(bytes.to_vec());
+    let trust = Arc::new(roots(cert.clone())?);
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let now = rustls::pki_types::UnixTime::now();
+    if server {
+        rustls::client::WebPkiServerVerifier::builder_with_provider(trust, provider)
+            .build()?
+            .verify_server_cert(&cert, &[], &NAME.try_into()?, &[], now)?;
+    } else {
+        rustls::server::WebPkiClientVerifier::builder_with_provider(trust, provider)
+            .build()?
+            .verify_client_cert(&cert, &[], now)?;
+    }
+    Ok(())
+}
+
+pub fn pair(dir: &Path, role: &str) -> Result<()> {
+    if !matches!(role, "server" | "client") {
+        return Err("expected server or client".into());
+    }
+    if dir.join("peer.der").try_exists()? {
+        return Err("already paired, revoke the existing peer before replacement".into());
+    }
+    let local = if dir.try_exists()? {
+        stage::check(dir, true)?;
+        stage::check(&dir.join("identity.key"), false)?;
+        stage::check(&dir.join("identity.der"), false)?;
+        fs::read(dir.join("identity.der"))?
+    } else {
+        create(dir, role)?
+    };
+    validate_role(&local, role == "server")?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(300);
+    eprintln!("Copy this public certificate to the other machine");
+    println!("{}", STANDARD.encode(&local));
+    io::stdout().flush()?;
+    eprintln!("Paste the other public certificate within five minutes");
+    let peer = STANDARD.decode(prompt(deadline)?)?;
+    validate_role(&peer, role == "client")?;
+    if peer == local {
+        return Err("cannot enroll self".into());
+    }
+    eprintln!("Compare both SHA-256 fingerprints on the two machines");
+    eprintln!("{}", pairing_fingerprints(&local, &peer));
+    eprintln!("Type trust only if both lines match exactly");
+    if prompt(deadline)? != "trust" {
+        return Err("pairing cancelled".into());
+    }
+    pin(dir, &peer)?;
+    eprintln!("Peer enrolled. Start or restart the listener before running check.");
+    Ok(())
+}
+
+pub fn revoke(dir: &Path) -> Result<()> {
+    fs::remove_file(dir.join("peer.der"))?;
+    Ok(())
+}
+
+fn roots(cert: CertificateDer<'static>) -> Result<RootCertStore> {
+    let mut roots = RootCertStore::empty();
+    roots.add(cert)?;
+    Ok(roots)
+}
+
+struct Identity {
+    certs: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+    peer: CertificateDer<'static>,
+}
+
+impl Identity {
+    fn load(dir: &Path) -> Result<Self> {
+        stage::check(dir, true)?;
+        for name in ["identity.der", "identity.key", "peer.der"] {
+            stage::check(&dir.join(name), false)?;
+        }
+        Ok(Self {
+            certs: vec![fs::read(dir.join("identity.der"))?.into()],
+            key: PrivateKeyDer::Pkcs8(fs::read(dir.join("identity.key"))?.into()),
+            peer: fs::read(dir.join("peer.der"))?.into(),
+        })
+    }
+}
+
+fn authenticate(connection: &Connection, dir: &Path) -> Result<()> {
+    let chain = connection
+        .peer_identity()
+        .and_then(|identity| identity.downcast::<Vec<CertificateDer<'static>>>().ok())
+        .ok_or("missing peer certificate")?;
+    if chain.len() != 1 || chain[0].as_ref() != fs::read(dir.join("peer.der"))? {
+        return Err("peer not enrolled".into());
+    }
+    Ok(())
+}
+
+fn config(server: bool) -> Arc<quinn::TransportConfig> {
+    let mut config = quinn::TransportConfig::default();
+    config
+        .max_concurrent_bidi_streams(if server { 1u8 } else { 0 }.into())
+        .max_concurrent_uni_streams(if server { 0u8 } else { 1 }.into())
+        .keep_alive_interval(Some(Duration::from_secs(5)));
+    Arc::new(config)
+}
+
+fn runtime() -> Result<Runtime> {
+    Ok(tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?)
+}
+
+pub fn exchange<T>(
+    addr: SocketAddr,
+    operation: impl FnOnce(Box<dyn Read>, Box<dyn Write>) -> Result<T>,
+) -> Result<T> {
+    let dir = env::var_os("MBRC_QUIC_IDENTITY")
+        .ok_or("set MBRC_QUIC_IDENTITY to the client identity directory")?;
+    let dir = Path::new(&dir);
+    let id = Identity::load(dir)?;
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])?
+    .with_root_certificates(roots(id.peer)?)
+    .with_client_auth_cert(id.certs, id.key)?;
+    tls.alpn_protocols = vec![ALPN.into()];
+    let mut client = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
+    client.transport_config(config(false));
+    let rt = runtime()?;
+    let _guard = rt.enter();
+    let mut endpoint = Endpoint::client(
+        if addr.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        }
+        .parse()?,
+    )?;
+    endpoint.set_default_client_config(client);
+    let conn = rt.block_on(timeout(HANDSHAKE, endpoint.connect(addr, NAME)?))??;
+    authenticate(&conn, dir)?;
+    let (tx, rx) = rt.block_on(conn.open_bi())?;
+    let logging = conn.clone();
+    let logs = rt.spawn(async move {
+        let mut stream = logging.accept_uni().await?;
+        while let Some(chunk) = stream.read_chunk(16384, true).await? {
+            io::stderr().write_all(&chunk.bytes)?;
+        }
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    });
+    let result = operation(
+        Box::new(SyncIoBridge::new(rx)),
+        Box::new(io::BufWriter::with_capacity(65536, SyncIoBridge::new(tx))),
+    );
+    let diagnostics = rt.block_on(timeout(Duration::from_secs(5), logs));
+    conn.close(0u8.into(), b"done");
+    let _ = rt.block_on(timeout(Duration::from_millis(5), endpoint.wait_idle()));
+    let response = result?;
+    diagnostics???;
+    Ok(response)
+}
+
+async fn session(
+    incoming: quinn::Incoming,
+    dir: &Path,
+    worker: &std::process::Command,
+) -> Result<()> {
+    let conn = timeout(HANDSHAKE, incoming).await??;
+    authenticate(&conn, dir)?;
+    let (mut output, mut input) = timeout(HANDSHAKE, conn.accept_bi()).await??;
+    authenticate(&conn, dir)?;
+    let mut logs = conn.open_uni().await?;
+    let mut child = tokio::process::Command::new(worker.get_program())
+        .args(worker.get_args())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let upload = async move {
+        timeout(
+            Duration::from_secs(300),
+            tokio::io::copy(&mut input, &mut stdin),
+        )
+        .await??;
+        drop(stdin);
+        Ok::<_, io::Error>(())
+    };
+    let (_, _, _, status) = tokio::try_join!(
+        upload,
+        tokio::io::copy(&mut stdout, &mut output),
+        tokio::io::copy(&mut stderr, &mut logs),
+        child.wait()
+    )?;
+    logs.finish()?;
+    output.finish()?;
+    let _ = timeout(HANDSHAKE, async {
+        tokio::join!(output.stopped(), logs.stopped())
+    })
+    .await;
+    if !status.success() {
+        return Err("worker request failed".into());
+    }
+    Ok(())
+}
+
+pub fn listen(addr: SocketAddr, dir: &Path, root: &Path, profile: Option<&Path>) -> Result<()> {
+    if addr.ip().is_unspecified() || addr.ip().is_multicast() {
+        return Err("bind to a specific unicast address".into());
+    }
+    stage::check(root, true)?;
+    if dir.canonicalize()?.starts_with(root.canonicalize()?) {
+        return Err("keep identity outside worker root".into());
+    }
+    let id = Identity::load(dir)?;
+    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(roots(id.peer)?),
+        Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
+    )
+    .build()?;
+    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])?
+    .with_client_cert_verifier(verifier)
+    .with_single_cert(id.certs, id.key)?;
+    tls.alpn_protocols = vec![ALPN.into()];
+    let mut server = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls)?));
+    server.transport_config(config(true));
+    let mut worker = std::process::Command::new(env::current_exe()?);
+    worker.arg("worker").arg(root);
+    if let Some(profile) = profile {
+        worker.arg("--profile").arg(profile);
+    }
+    let worker = Arc::new(worker);
+    let dir = Arc::new(dir.to_owned());
+    let slots = Arc::new(tokio::sync::Semaphore::new(8));
+    runtime()?.block_on(async {
+        let endpoint = Endpoint::server(server, addr)?;
+        eprintln!("Listening on {}", endpoint.local_addr()?);
+        while let Some(incoming) = endpoint.accept().await {
+            let Ok(permit) = slots.clone().try_acquire_owned() else {
+                incoming.refuse();
+                continue;
+            };
+            let dir = dir.clone();
+            let worker = worker.clone();
+            tokio::spawn(async move {
+                let _permit = permit;
+                if let Err(e) = session(incoming, &dir, &worker).await {
+                    eprintln!("QUIC request: {e}")
+                }
+            });
+        }
+        Ok(())
+    })
+}

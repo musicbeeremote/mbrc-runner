@@ -1,18 +1,178 @@
-name: CI
-on: [push, pull_request]
+name: CI and release
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
+  workflows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+        with:
+          args: -color
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1
+        with:
+          version: 1.33.1
+          advanced-security: false
+          online-audits: false
+
   verify:
+    name: verify (${{ matrix.platform }})
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+            executable: mbrc-runner
+          - os: windows-2025
+            platform: windows
+            executable: mbrc-runner.exe
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: '1'
+      BINARY: target/release/${{ matrix.executable }}
+      PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - run: rustup component add clippy rustfmt
       - run: cargo fmt --all --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo test --workspace --locked
+      - run: cargo build --release --locked
+      - name: Install NSIS if missing
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis --yes --no-progress
+          }
+      - name: Package native binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then args=(--tag "$GITHUB_REF_NAME"); fi
+          python scripts/package.py "$PLATFORM" "$BINARY" "${args[@]}"
+      - name: Smoke test Linux archive
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          mkdir unpacked
+          tar -xzf target/dist/*.tar.gz -C unpacked
+          cmp "$BINARY" unpacked/*/mbrc-runner
+          clients=(unpacked/*/mbrc-runner)
+          "${clients[0]}" --version
+      - name: Smoke test Windows packages
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test-installer.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-${{ matrix.platform }}
+          path: target/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    needs: [workflows, verify]
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag')
+    concurrency: release-${{ github.event_name }}-${{ github.ref }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: ${{ github.event_name == 'push' && 'release' || 'rehearsal' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: runner-*
+          merge-multiple: true
+          path: dist
+      - name: Prepare signing
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          python3 -c 'import tomllib; print("VERSION=" + tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])' >> "$GITHUB_ENV"
+      - name: Rehearse signing with a disposable key
+        if: github.event_name == 'workflow_dispatch'
+        run: bash scripts/sign-release.sh rehearsal dist "$VERSION"
+      - name: Sign and validate release checksums
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" == "v$VERSION" ]]
+          bash scripts/sign-release.sh release dist "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ github.event_name == 'push' && 'signed-release' || 'rehearsal-only' }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  attest:
+    needs: sign
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: signed-release
+          path: dist
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: dist/*
+
+  publish:
+    needs: attest
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: signed-release
+          path: dist
+      - name: Publish verified artifacts
+        working-directory: dist
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          [[ "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]]
+          base="mbrc-runner-${tag#v}"
+          assets=("$base-linux-x86_64.tar.gz" "$base-windows-x86_64-setup.exe" "$base-windows-x86_64.zip")
+          sha256sum --strict --check SHA256SUMS
+          test -s SHA256SUMS.minisig
+          flags=()
+          if [[ "$tag" == *-* ]]; then flags+=(--prerelease --latest=false); fi
+          gh release create "$tag" --verify-tag --generate-notes "${flags[@]}" \
+            --notes "Verify downloads with GitHub attestations and Minisign. See https://github.com/$GH_REPO/blob/$tag/docs/release.md" \
+            "${assets[@]}" SHA256SUMS SHA256SUMS.minisig

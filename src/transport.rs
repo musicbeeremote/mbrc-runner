@@ -1,0 +1,434 @@
+use crate::{
+    Tree, files, lifecycle, resolve,
+    stage::{self, Report, Result},
+    verify,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
+use std::io::{self, Read, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Sync {
+    version: u8,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    verify: bool,
+    target: String,
+    tree: Tree,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Response {
+    #[serde(flatten)]
+    sync: Report,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    job: Option<verify::Job>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cancellation {
+    version: u8,
+    cancel: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Probe {
+    version: u8,
+    check: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Status {
+    version: u8,
+    worker: String,
+    verification_enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Request {
+    Probe(Probe),
+    Sync(Sync),
+    Cancel(Cancellation),
+}
+
+const LIMIT: usize = 16 << 20;
+
+fn send(w: &mut impl Write, value: &impl Serialize) -> Result<()> {
+    let bytes = serde_json::to_vec(value)?;
+    if bytes.len() > LIMIT {
+        return Err("message too large".into());
+    }
+    w.write_all(&(bytes.len() as u32).to_be_bytes())?;
+    w.write_all(&bytes)?;
+    w.flush()?;
+    Ok(())
+}
+
+fn receive<T: DeserializeOwned>(r: &mut impl Read) -> Result<T> {
+    let mut len = [0; 4];
+    r.read_exact(&mut len)?;
+    let len = u32::from_be_bytes(len) as usize;
+    if len > LIMIT {
+        return Err("message too large".into());
+    }
+    let mut bytes = vec![0; len];
+    r.read_exact(&mut bytes)?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+struct WorkerLock(std::fs::File);
+
+impl Drop for WorkerLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn serve(
+    root: &Path,
+    profile: Option<&Path>,
+    mut input: impl Read,
+    mut output: impl Write,
+) -> Result<()> {
+    let request = match receive(&mut input)? {
+        Request::Probe(Probe {
+            version: 4,
+            check: true,
+        }) => {
+            stage::check(root, true)?;
+            return send(
+                &mut output,
+                &Status {
+                    version: 4,
+                    worker: env!("CARGO_PKG_VERSION").into(),
+                    verification_enabled: profile.is_some(),
+                },
+            );
+        }
+        Request::Probe(_) => return Err("invalid check".into()),
+        Request::Sync(request) => request,
+        Request::Cancel(cancel) => {
+            if cancel.version != 3 || profile.is_none() {
+                return Err("cancellation unavailable".into());
+            }
+            stage::check(root, true)?;
+            lifecycle::cancel(root, &cancel.cancel)?;
+            return send(&mut output, &cancel);
+        }
+    };
+    let id = &request.target;
+    if request.version != if request.verify { 2 } else { 1 }
+        || !matches!(id.len(), 40 | 64)
+        || !id.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("invalid sync request".into());
+    }
+    if request.verify && profile.is_none() {
+        return Err("verification disabled".into());
+    }
+    stage::validate(&request.tree)?;
+    stage::check(root, true)?;
+    let lock = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join("worker.lock"))?;
+    lock.try_lock().map_err(|_| "worker busy")?;
+    let _guard = WorkerLock(lock);
+    let store = root.join("snapshots");
+    let current = stage::current(&store)?;
+    let mut hashes = Vec::with_capacity(request.tree.len());
+    let mut needed = Vec::with_capacity(request.tree.len());
+    for name in request.tree.keys() {
+        let mut digest = [0; 32];
+        input.read_exact(&mut digest)?;
+        needed.push(!current.as_ref().is_some_and(|m| m.matches(name, &digest)));
+        hashes.push(digest);
+    }
+    send(&mut output, &needed)?;
+    let mut entries = needed.into_iter().zip(hashes);
+    let report = stage::publish(
+        &store,
+        request.target,
+        &request.tree,
+        current.as_ref(),
+        |_, file| {
+            let (required, expected) = entries.next().ok_or("missing digest")?;
+            if !required {
+                return Ok(None);
+            }
+            let mut data = vec![0; file.bytes as usize];
+            input.read_exact(&mut data)?;
+            if Sha256::digest(&data)[..] != expected {
+                return Err("transfer digest mismatch".into());
+            }
+            Ok(Some(data))
+        },
+    )?;
+    let job = if request.verify {
+        Some(verify::run(
+            root,
+            profile.ok_or("verification disabled")?,
+            &store.join(&report.generation),
+            &request.tree,
+        )?)
+    } else {
+        None
+    };
+    if let Err(error) = lifecycle::record(
+        root,
+        &report.generation,
+        job.as_ref().map(|j| (j.id.as_str(), j.passed)),
+    ) {
+        eprintln!("retention failed: {error}");
+    }
+    send(&mut output, &Response { sync: report, job })
+}
+
+pub fn worker(root: &Path, profile: Option<&Path>) -> Result<()> {
+    if let Some(path) = profile {
+        if !path.is_absolute() || path.canonicalize()?.starts_with(root.canonicalize()?) {
+            return Err("profile must be absolute and outside worker root".into());
+        }
+        stage::check(path, false)?;
+    }
+    serve(root, profile, io::stdin().lock(), io::stdout().lock())
+}
+
+fn transfer(
+    repo: &Path,
+    request: &Sync,
+    mut input: impl Read,
+    mut output: impl Write,
+) -> Result<Response> {
+    let mut blobs = stage::Blobs::open(repo)?;
+    send(&mut output, request)?;
+    for file in request.tree.values() {
+        output.write_all(&Sha256::digest(blobs.read(file)?))?;
+    }
+    output.flush()?;
+    let needed: Vec<bool> = receive(&mut input)?;
+    if needed.len() != request.tree.len() {
+        return Err("invalid worker response".into());
+    }
+    for (file, required) in request.tree.values().zip(needed) {
+        if required {
+            output.write_all(&blobs.read(file)?)?;
+        }
+    }
+    output.flush()?;
+    drop(output);
+    let report: Response = receive(&mut input)?;
+    if report.job.is_some() != request.verify || report.sync.target != request.target {
+        return Err("unexpected worker target".into());
+    }
+    Ok(report)
+}
+
+fn validate_destination(alias: &str) -> Result<()> {
+    if let Some(addr) = alias.strip_prefix("quic://") {
+        addr.parse::<std::net::SocketAddr>()?;
+        return Ok(());
+    }
+    if alias.is_empty()
+        || alias.starts_with('-')
+        || !alias
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        return Err("invalid SSH alias".into());
+    }
+    Ok(())
+}
+
+fn connect(alias: &str) -> Result<std::process::Child> {
+    Ok(Command::new("ssh")
+        .args([
+            "-T",
+            "-oBatchMode=yes",
+            "-oStrictHostKeyChecking=yes",
+            "-oClearAllForwardings=yes",
+            "-oForwardAgent=no",
+            "-oConnectTimeout=10",
+            "--",
+            alias,
+            "mbrc-runner-sync",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?)
+}
+
+fn exchange<T>(
+    alias: &str,
+    request: impl FnOnce(Box<dyn Read>, Box<dyn Write>) -> Result<T>,
+) -> Result<T> {
+    if let Some(addr) = alias.strip_prefix("quic://") {
+        return crate::quic::exchange(addr.parse()?, request);
+    }
+    let mut child = connect(alias)?;
+    let result = request(
+        Box::new(child.stdout.take().unwrap()),
+        Box::new(child.stdin.take().unwrap()),
+    );
+    if result.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    let response = result?;
+    if !status.success() {
+        return Err(format!("SSH failed with {status}").into());
+    }
+    Ok(response)
+}
+
+pub fn check(alias: &str) -> Result<()> {
+    validate_destination(alias)?;
+    let status: Status = exchange(alias, |mut input, mut output| {
+        send(
+            &mut output,
+            &Probe {
+                version: 4,
+                check: true,
+            },
+        )?;
+        drop(output);
+        receive(&mut input)
+    })?;
+    if status.version != 4 {
+        return Err("unsupported check protocol".into());
+    }
+    println!("{}", serde_json::to_string_pretty(&status)?);
+    Ok(())
+}
+
+pub fn cancel(alias: &str, id: &str) -> Result<()> {
+    validate_destination(alias)?;
+    lifecycle::validate_job(id)?;
+    let response: Cancellation = exchange(alias, |mut input, mut output| {
+        send(
+            &mut output,
+            &Cancellation {
+                version: 3,
+                cancel: id.into(),
+            },
+        )?;
+        drop(output);
+        receive(&mut input)
+    })?;
+    if response.cancel != id || response.version != 3 {
+        return Err("cancellation rejected".into());
+    }
+    println!("{}", serde_json::to_string(&response)?);
+    Ok(())
+}
+
+pub fn sync(repo: &Path, alias: &str, to: &str, verify: bool) -> Result<()> {
+    validate_destination(alias)?;
+    let target = resolve(repo, to)?;
+    let tree = files(repo, &target)?;
+    stage::validate(&tree)?;
+    let request = Sync {
+        version: if verify { 2 } else { 1 },
+        verify,
+        target,
+        tree,
+    };
+    let report = exchange(alias, |input, output| {
+        transfer(repo, &request, input, output)
+    })?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    if report.job.is_some_and(|job| !job.passed) {
+        return Err("verification failed".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn request() -> serde_json::Value {
+        json!({"version":1,"target":"a".repeat(40),"tree":{"data":{"oid":"b".repeat(40),"bytes":3,"executable":false}}})
+    }
+
+    fn frame(value: serde_json::Value) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        send(&mut bytes, &value).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn rejects_unknown_actions_and_unsafe_paths_before_writes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut command = request();
+        command["command"] = json!("unsupported");
+        let mut traversal = request();
+        traversal["tree"] = json!({"../x":traversal["tree"]["data"]});
+        let mut version = request();
+        version["version"] = json!(2);
+        for bytes in [
+            frame(command),
+            frame(traversal),
+            frame(version),
+            u32::MAX.to_be_bytes().to_vec(),
+        ] {
+            assert!(serve(root.path(), None, bytes.as_slice(), io::sink()).is_err());
+        }
+        assert_eq!(root.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn cancellation_bypasses_job_lock_but_requires_profile() {
+        let root = tempfile::tempdir().unwrap();
+        let lock = std::fs::File::create(root.path().join("worker.lock")).unwrap();
+        lock.lock().unwrap();
+        let active = lifecycle::Active::start(root.path(), "job-test01").unwrap();
+        let bytes = frame(json!({"version":3,"cancel":"job-test01"}));
+        assert!(serve(root.path(), None, bytes.as_slice(), io::sink()).is_err());
+        assert!(!active.cancelled());
+        let mut reply = vec![];
+        serve(
+            root.path(),
+            Some(Path::new("profile")),
+            bytes.as_slice(),
+            &mut reply,
+        )
+        .unwrap();
+        assert_eq!(
+            receive::<serde_json::Value>(&mut reply.as_slice()).unwrap(),
+            json!({"version":3,"cancel":"job-test01"})
+        );
+        assert!(active.cancelled());
+    }
+
+    #[test]
+    fn interrupted_and_corrupt_payloads_can_be_retried() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bytes = frame(request());
+        let data = [0, 255, 1];
+        bytes.extend(Sha256::digest(data));
+        let pointer = root.path().join("snapshots/current.json");
+        for payload in [&data[..2], &[0, 255, 0][..]] {
+            let input = [bytes.as_slice(), payload].concat();
+            assert!(serve(root.path(), None, input.as_slice(), io::sink()).is_err());
+            assert!(!pointer.exists());
+        }
+        bytes.extend(data);
+        serve(root.path(), None, bytes.as_slice(), io::sink()).unwrap();
+        assert!(pointer.exists());
+        let lock = std::fs::File::options()
+            .write(true)
+            .open(root.path().join("worker.lock"))
+            .unwrap();
+        lock.lock().unwrap();
+        assert!(serve(root.path(), None, bytes.as_slice(), io::sink()).is_err());
+    }
+}

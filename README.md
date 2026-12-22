@@ -1,10 +1,13 @@
 # mbrc-runner
 
-Plan which committed source files a Windows build VM needs. The first intended
-project is the [MusicBee Remote plugin](https://github.com/musicbeeremote/mbrc-plugin).
+Stage, build and test committed source on a Windows VM. The included profile
+targets the [MusicBee Remote plugin](https://github.com/musicbeeremote/mbrc-plugin).
 
-This early CLI reads local Git objects and prints a JSON plan. It does not
-connect to a VM, send files, execute builds or change your checkout.
+The CLI reads Git objects and leaves the checkout unchanged. You can inspect
+a plan, stage a local snapshot, sync over SSH or QUIC, or run a full verification.
+
+[Set up a Linux client and Windows worker](docs/setup.md) for a new machine.
+[Verify downloads](docs/release.md), then [pair the two machines](docs/setup.md#pair-linux-and-windows-over-quic) and run `mbrc-runner check "$destination"` before sending source.
 
 ## Try it
 
@@ -42,6 +45,80 @@ only regular files with UTF-8 paths. Submodules and symlinks fail the plan.
 Inspect plans before sharing them. Paths may reveal private information.
 A plan is a description of Git trees. It does not validate destination paths
 or authorize writes on Windows.
+
+## Stage a local snapshot
+
+Choose a private, disposable store outside the checkout. Its parent must exist.
+Start with an empty or new directory and use one writer at a time.
+
+```sh
+cargo run --locked -- stage ../mbrc-plugin ../runner-store HEAD~1
+cargo run --locked -- stage ../mbrc-plugin ../runner-store HEAD --from HEAD~1
+```
+
+The target defaults to HEAD. Each run creates a complete directory under the
+store. The JSON result names that directory in `generation`. The runner replaces
+`current.json` only after verifying the files with SHA-256. Keep the store and
+manifest trusted and never run builds inside the store.
+
+When the published commit matches `--from`, unchanged files are copied from
+the previous generation and checked against its manifest. Otherwise all files
+come from Git. A cache integrity error stops publication. Retry without
+`--from` to rebuild from Git.
+
+Older and interrupted generations consume disk space until removed manually.
+If the first run was interrupted before publication, retry in an empty store.
+Staging rejects unsafe Windows names, case collisions and names containing
+`~`. Limits are 100,000 files, 64 MiB per file, 1 GiB total, 1,024 UTF-8 bytes
+per relative path and 255 UTF-16 code units per component.
+
+## Sync to a worker
+
+Configure a dedicated SSH alias and a restricted worker using the
+[worker setup and protocol](docs/worker.md). Review the committed content and
+confirm the destination before transferring source.
+
+```sh
+cargo run --locked -- sync ../mbrc-plugin build-vm HEAD
+```
+
+The target defaults to HEAD. The worker requests file bodies whose SHA-256
+digest differs from the last published file at the same path. The result
+reports the commit, generation, files transferred (`written`) and files
+copied from the previous snapshot (`reused`).
+
+## Verify a commit
+
+Enable the [operator profile](docs/worker.md#enable-verification) on a
+disposable Windows VM. Only submit trusted source. Builds execute project code.
+
+```sh
+cargo run --locked -- verify ../mbrc-plugin build-vm HEAD
+```
+
+With the same arguments as `sync`, `verify` syncs once and runs the Release
+build, Rust workspace tests and C# tests in a separate job directory. Logs
+stream to stderr. JSON on stdout includes the source commit, sync counts,
+job ID, stage durations and exit codes, test counts and worker-relative
+artifact path. The CLI exits nonzero on failure. Check `job.passed` before
+using an artifact. Verification leaves MusicBee untouched.
+
+## Cancel verification
+
+Once the worker starts the job, stderr shows a line like `Job job-Ab12Cd`.
+From a second terminal, pass that ID and the same SSH alias.
+
+```sh
+mbrc-runner cancel build-vm job-Ab12Cd
+```
+
+The response acknowledges the request. The original verification exits
+nonzero and reports `cancelled: true` on the interrupted stage. Disconnecting
+alone may leave a build running.
+
+The remote worker keeps its two newest recorded snapshots and jobs, plus
+the last successful job if older. Save artifacts you need to keep longer.
+See [worker operations](docs/worker.md#operations) for exceptions.
 
 ## Contributing
 

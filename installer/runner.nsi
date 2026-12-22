@@ -1,0 +1,87 @@
+Unicode true
+!include "MUI2.nsh"
+!include "x64.nsh"
+
+!define NAME "MusicBee Remote Runner"
+!define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\mbrc-runner"
+
+Name "${NAME} ${VERSION}"
+OutFile "${OUTPUT}"
+InstallDir "$PROGRAMFILES64\${NAME}"
+RequestExecutionLevel admin
+SetCompressor /SOLID lzma
+VIProductVersion "${NUMERIC_VERSION}.0"
+VIAddVersionKey "ProductName" "${NAME}"
+VIAddVersionKey "CompanyName" "MusicBee Remote"
+VIAddVersionKey "LegalCopyright" "MusicBee Remote contributors"
+VIAddVersionKey "FileDescription" "${NAME} Setup"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "${SOURCE}\LICENSE"
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_ICONSTOP "This build requires 64-bit Windows." /SD IDOK
+    Abort
+  ${EndIf}
+  SetRegView 64
+FunctionEnd
+
+Section "Runner"
+  SetOutPath "$INSTDIR"
+  SetOverwrite on
+  File "${SOURCE}\mbrc-runner.exe"
+  File "${SOURCE}\LICENSE"
+  File "${SOURCE}\README.md"
+  SetOutPath "$INSTDIR\profiles"
+  File "${SOURCE}\profiles\plugin.ps1"
+  SetOutPath "$INSTDIR\scripts"
+  File "${SOURCE}\scripts\install-worker.ps1"
+  File "${SOURCE}\scripts\register-quic.ps1"
+  SetOutPath "$INSTDIR\docs"
+  File "${SOURCE}\docs\setup.md"
+  File "${SOURCE}\docs\worker.md"
+  File "${SOURCE}\docs\roadmap.md"
+  File "${SOURCE}\docs\release.md"
+  SetOutPath "$INSTDIR"
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  WriteRegStr HKLM "${UNINSTALL}" "DisplayName" "${NAME}"
+  WriteRegStr HKLM "${UNINSTALL}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "${UNINSTALL}" "Publisher" "MusicBee Remote"
+  WriteRegStr HKLM "${UNINSTALL}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKLM "${UNINSTALL}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKLM "${UNINSTALL}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  WriteRegDWORD HKLM "${UNINSTALL}" "NoModify" 1
+  WriteRegDWORD HKLM "${UNINSTALL}" "NoRepair" 1
+SectionEnd
+
+Section "Uninstall"
+  SetRegView 64
+  ClearErrors
+  Delete "$INSTDIR\mbrc-runner.exe"
+  IfErrors 0 +3
+    MessageBox MB_ICONSTOP "Stop the worker before uninstalling." /SD IDOK
+    Abort
+  Delete "$INSTDIR\profiles\plugin.ps1"
+  Delete "$INSTDIR\scripts\install-worker.ps1"
+  Delete "$INSTDIR\scripts\register-quic.ps1"
+  Delete "$INSTDIR\docs\setup.md"
+  Delete "$INSTDIR\docs\worker.md"
+  Delete "$INSTDIR\docs\roadmap.md"
+  Delete "$INSTDIR\docs\release.md"
+  Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\uninstall.exe"
+  RMDir "$INSTDIR\profiles"
+  RMDir "$INSTDIR\scripts"
+  RMDir "$INSTDIR\docs"
+  RMDir "$INSTDIR"
+  DeleteRegKey HKLM "${UNINSTALL}"
+SectionEnd

@@ -5,3 +5,8 @@
 *.pem
 *.p12
 *.pfx
+
+*.der
+
+*.minisign
+__pycache__/

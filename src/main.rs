@@ -1,3 +1,8 @@
+mod lifecycle;
+mod quic;
+mod stage;
+mod transport;
+mod verify;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::env;
@@ -5,9 +10,10 @@ use std::io;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-const USAGE: &str = "mbrc-runner plan <repository> [target] [--from <base>]";
+const USAGE: &str = "mbrc-runner pair <identity> client|server\nmbrc-runner check <destination>\nmbrc-runner plan <repository> [target] [--from <base>]\nmbrc-runner stage <repository> <store> [target] [--from <base>]\nmbrc-runner sync <repository> <destination> [target]\nmbrc-runner verify <repository> <destination> [target]\nmbrc-runner cancel <destination> <job-id>\nmbrc-runner worker <root> [--profile <absolute-path>]\nmbrc-runner quic-init <identity> server|client\nmbrc-runner quic-enroll <identity> <peer-certificate> <sha256>\nmbrc-runner quic-revoke <identity>\nmbrc-runner quic-listen <ip:port> <identity> <root> [--profile <absolute-path>]\ndestination = SSH alias or quic://ip:port";
 
-#[derive(Serialize, PartialEq, Eq)]
+#[derive(Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 struct File {
     oid: String,
     executable: bool,
@@ -103,9 +109,78 @@ fn run() -> Result<(), String> {
     let [cmd, repo, rest @ ..] = args.as_slice() else {
         return Err(USAGE.into());
     };
-    if cmd != "plan" {
-        return Err(USAGE.into());
+    if cmd == "pair" {
+        let [role] = rest else {
+            return Err(USAGE.into());
+        };
+        return quic::pair(Path::new(repo), role.to_str().ok_or(USAGE)?).map_err(|e| e.to_string());
     }
+    if cmd == "check" && rest.is_empty() {
+        return transport::check(repo.to_str().ok_or(USAGE)?).map_err(|e| e.to_string());
+    }
+    if cmd.to_str().is_some_and(|s| s.starts_with("quic-")) {
+        let dir = Path::new(repo);
+        return match (cmd.to_str(), rest) {
+            (Some("quic-init"), [role]) => quic::init(dir, role.to_str().ok_or(USAGE)?),
+            (Some("quic-enroll"), [peer, hash]) => {
+                quic::enroll(dir, Path::new(peer), hash.to_str().ok_or(USAGE)?)
+            }
+            (Some("quic-revoke"), []) => quic::revoke(dir),
+            (Some("quic-listen"), [identity, root, options @ ..]) => {
+                let profile = match options {
+                    [] => None,
+                    [flag, path] if flag == "--profile" => Some(Path::new(path)),
+                    _ => return Err(USAGE.into()),
+                };
+                quic::listen(
+                    repo.to_str()
+                        .ok_or(USAGE)?
+                        .parse()
+                        .map_err(|_| "invalid listen address")?,
+                    Path::new(identity),
+                    Path::new(root),
+                    profile,
+                )
+            }
+            _ => return Err(USAGE.into()),
+        }
+        .map_err(|e| e.to_string());
+    }
+    if cmd == "cancel" {
+        let [id] = rest else { return Err(USAGE.into()) };
+        return transport::cancel(
+            repo.to_str().ok_or("invalid alias")?,
+            id.to_str().ok_or("invalid job ID")?,
+        )
+        .map_err(|e| e.to_string());
+    }
+    if cmd == "worker" {
+        let profile = match rest {
+            [] => None,
+            [flag, path] if flag == "--profile" => Some(Path::new(path)),
+            _ => return Err(USAGE.into()),
+        };
+        return transport::worker(Path::new(repo), profile).map_err(|e| e.to_string());
+    }
+    if cmd == "sync" || cmd == "verify" {
+        let (host, to) = match rest {
+            [host] => (host, "HEAD"),
+            [host, to] => (host, to.to_str().ok_or("invalid revision")?),
+            _ => return Err(USAGE.into()),
+        };
+        return transport::sync(
+            Path::new(repo),
+            host.to_str().ok_or("invalid alias")?,
+            to,
+            cmd == "verify",
+        )
+        .map_err(|e| e.to_string());
+    }
+    let (store, rest) = match (cmd.to_str(), rest) {
+        (Some("stage"), [store, rest @ ..]) => (Some(Path::new(store)), rest),
+        (Some("plan"), rest) => (None, rest),
+        _ => return Err(USAGE.into()),
+    };
     let revisions = rest
         .iter()
         .map(|v| v.to_str().ok_or("invalid revision"))
@@ -117,13 +192,27 @@ fn run() -> Result<(), String> {
         [to, "--from", base] => (*to, Some(*base)),
         _ => return Err(USAGE.into()),
     };
-    let result = plan(Path::new(repo), to, from)?;
-    serde_json::to_writer_pretty(io::stdout().lock(), &result).map_err(|e| e.to_string())?;
+    let repo = Path::new(repo);
+    let output = io::stdout().lock();
+    if let Some(store) = store {
+        let result = stage::stage(repo, store, to, from).map_err(|e| e.to_string())?;
+        serde_json::to_writer_pretty(output, &result)
+    } else {
+        serde_json::to_writer_pretty(output, &plan(repo, to, from)?)
+    }
+    .map_err(|e| e.to_string())?;
     println!();
     Ok(())
 }
 
 fn main() -> ExitCode {
+    if matches!(
+        env::args_os().nth(1).as_deref().and_then(|v| v.to_str()),
+        Some("-V" | "--version")
+    ) {
+        println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     if matches!(
         env::args_os().nth(1).as_deref().and_then(|v| v.to_str()),
         Some("-h" | "--help")

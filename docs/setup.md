@@ -1,0 +1,238 @@
+# Build the plugin from Linux
+
+This guide connects a new Linux checkout to a Windows build VM. The client
+sends only committed Git blobs. A verified build stays on Windows and does
+not install the plugin or restart MusicBee.
+
+## Install the client
+
+Install Git, rustup, a C compiler, CMake and make. Obtain the runner and
+plugin repositories and open the runner checkout. The repository toolchain
+file selects the Rust version. On a new machine, run these commands from
+the runner root.
+
+```sh
+cargo install --locked --path .
+mbrc-runner --help
+cd ../mbrc-plugin
+mbrc-runner plan . HEAD
+```
+
+If the shell cannot find the client, add `$HOME/.cargo/bin` to PATH. Inspect
+the plan before sending source. Commit any changes you want included. Keep
+identity files and machine settings outside both repositories.
+
+## Choose a connection
+
+If the operator has already configured an SSH alias, use it as the destination.
+The [worker guide](worker.md) describes the restricted SSH key and profile.
+For a dedicated QUIC worker, follow the enrollment steps below. Both ends
+need the same runner revision. QUIC uses UDP directly and needs no SSH
+session for sync, verification or cancellation.
+
+```sh
+destination=build-vm
+mbrc-runner sync . "$destination"
+mbrc-runner verify . "$destination" HEAD
+```
+
+For QUIC, replace the destination assignment with the one in the next section.
+In a second terminal, set the same destination and identity and run
+`mbrc-runner cancel "$destination" job-Ab12Cd` with the ID from the log.
+JSON goes to stdout and logs to stderr. Check the exit status and
+`job.passed`. The artifact path is relative to the worker root.
+
+## Pair Linux and Windows over QUIC
+
+Prepare the [Windows worker](#prepare-a-windows-quic-worker) first. Open both
+terminals at once. On Windows run the following as the limited worker account.
+
+```powershell
+& $runner pair $identity server
+```
+
+On Linux run the following as your regular user.
+
+```sh
+export MBRC_QUIC_IDENTITY="$HOME/.config/mbrc-runner/client"
+mkdir -p "$(dirname "$MBRC_QUIC_IDENTITY")"
+mbrc-runner pair "$MBRC_QUIC_IDENTITY" client
+```
+
+Copy each public certificate line into the other terminal. Never transfer
+`identity.key`. Compare **both full SHA-256 lines** directly on the two screens
+or with the operator over an independent trusted channel. If either differs,
+cancel both prompts. Only when both match, type `trust` on each machine
+within five minutes. Each side saves its own pin. If only one completed,
+[revoke](#revoke-or-rotate) that pin before retrying. An existing pairing
+cannot be overwritten. Skip pairing on subsequent starts.
+
+Start the Windows listener below. Set `worker_ip` to its IPv4 address on Linux.
+Check connectivity before sending source. A successful check authenticates
+the paired worker and reports its version and whether a profile is configured.
+It does not run the build or test the toolchain. Use matching runner versions.
+
+```sh
+destination="quic://$worker_ip:44333"
+mbrc-runner check "$destination"
+mbrc-runner sync . "$destination"
+mbrc-runner verify . "$destination"
+```
+
+Use brackets around an IPv6 address. The port must match the listener.
+The CLI never silently retries over SSH.
+
+To save the two settings for later shells, create a private file outside
+the checkout. The following example assumes the default client directory
+and an IPv4 destination set above.
+
+```sh
+umask 077
+printf 'export MBRC_QUIC_IDENTITY="$HOME/.config/mbrc-runner/client"\nexport MBRC_DESTINATION="%s"\n' "$destination" > "$HOME/.config/mbrc-runner/quic.env"
+```
+
+From another shell in the plugin repository, run the following.
+
+```sh
+. "$HOME/.config/mbrc-runner/quic.env"
+mbrc-runner verify . "$MBRC_DESTINATION"
+```
+
+## Prepare a Windows QUIC worker
+
+Use a disposable VM, a dedicated standard account and a private local disk.
+Only accept trusted project code. A build runs with the worker's privileges,
+including access to its writable caches and identity. Use a separate VM for
+a different trust domain.
+
+[Verify the Windows download](release.md) before running setup. Stop any
+existing worker before upgrading. The installer leaves accounts, startup tasks,
+identities and firewall rules under operator control. In PowerShell set
+
+```powershell
+$root = Join-Path $env:ProgramFiles 'MusicBee Remote Runner'
+$runner = Join-Path $root 'mbrc-runner.exe'
+$profilePath = Join-Path $root 'profiles\plugin.ps1'
+```
+
+Alternatively build from the runner checkout with the Rust MSVC toolchain, Visual Studio
+C++ build tools, Windows SDK, CMake and NASM available. If NASM is absent,
+the non-FIPS AWS-LC build supports `$env:AWS_LC_SYS_PREBUILT_NASM = '1'`.
+Run `cargo test --workspace --locked` and `cargo build --release --locked`.
+Place the release executable and reviewed `profiles/plugin.ps1` in a
+directory that the worker can read and execute but cannot modify. Prepare the
+[profile toolchain](worker.md#enable-verification) and set `MBRC_TOOLS`.
+An existing operator-installed profile can use its adjacent `tools.txt`.
+
+Choose an existing private worker root (`$store`), a new identity directory
+(`$identity`) outside it under a private parent, and absolute executable
+and profile paths (`$runner` and `$profilePath`). Set `$ip` to the VM's
+specific interface address. Run as the worker account. Complete [pairing](#pair-linux-and-windows-over-quic) once, then start the listener.
+
+```powershell
+& $runner quic-listen "${ip}:44333" $identity $store --profile $profilePath
+```
+
+Omit `--profile` for a sync-only worker. The listener runs in the foreground.
+Starting a normal SSH worker never opens a UDP socket. Test with loopback
+first. For a live VM, restrict inbound UDP to the specific executable, VM
+address, port and Linux host. Have an administrator review the rule before
+enabling access. Keep the listener unprivileged.
+
+## Revoke or rotate
+
+Run `mbrc-runner quic-revoke <identity-directory>` on the side removing
+trust. The listener checks the enrolled peer again on each new request.
+Already running work can continue. For immediate shutdown stop the listener,
+close the firewall rule and check for running jobs. To replace a peer,
+revoke it, enroll the new certificate and restart the listener. Certificates
+expire after 90 days. Rotate before expiry using a new identity directory.
+A fingerprint mismatch, untrusted peer, expired certificate or wrong role
+must be resolved before retrying. Keep the clocks synchronized.
+
+## Start QUIC with the VM
+
+This is optional. Verify the foreground listener first. Stop it before
+starting the task. Use a standard local account with batch logon rights.
+Keep the binary and profile in a directory that account can read but cannot
+change. The identity, store and tool directories must be accessible without
+mapped drives. Configure the profile's adjacent `tools.txt` with the
+absolute tools directory for unattended startup.
+
+Before registration, open `secpol.msc` as administrator on the VM. Under
+**Local Policies → User Rights Assignment**, check the worker account and
+its groups against [Deny log on as a batch job](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/deny-log-on-as-a-batch-job).
+A deny assignment overrides the allow right. Resolve any conflict with
+the policy owner instead of removing a group restriction. In
+[Log on as a batch job](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/log-on-as-a-batch-job),
+add the worker account if needed, preserving existing entries. This right
+does not require administrator membership or a reboot.
+
+In administrator PowerShell, set `$runner`, `$identity`, `$store`,
+`$profilePath` and `$ip` as above. Set `$account` to the VM-qualified
+standard user and `$linuxIp` to the Linux host's address as seen by the VM.
+Use stable addresses. Skip rule creation if the matching trial rule exists.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$name = 'MBRC-Runner-QUIC'
+New-NetFirewallRule -Name $name -DisplayName $name -Direction Inbound -Action Allow -Protocol UDP -LocalAddress $ip -LocalPort 44333 -RemoteAddress $linuxIp -Program $runner
+$params = @{
+    Runner = $runner
+    Identity = $identity
+    Store = $store
+    BuildProfile = $profilePath
+    Account = $account
+    Address = "${ip}:44333"
+}
+.\scripts\register-quic.ps1 @params
+$credential = Get-Credential -UserName $account -Message 'Worker account for task registration'
+.\scripts\register-quic.ps1 @params -Apply -Credential $credential
+Remove-Variable credential
+```
+
+Use a reviewed, administrator-controlled copy of the
+[registration script](../scripts/register-quic.ps1). The first invocation
+previews the action. The second requires elevation, creates a new task
+and starts it. An existing task is never overwritten. State 4 means
+running. For an IPv6 listener set Address to `"[${ip}]:44333"`.
+
+For startup failures inspect `schtasks /Query /TN MBRC-Runner-QUIC /V /FO LIST`.
+A result of [0x41303](https://learn.microsoft.com/en-us/windows/win32/taskschd/task-scheduler-error-and-success-constants)
+means the task has never run. Check the Task Scheduler Operational log
+for the startup error. If history is disabled, enable it for a retry with
+`schtasks /Run /TN MBRC-Runner-QUIC` and restore the previous logging
+setting afterward.
+
+Events 101 and 104 with `2147943785` (`0x80070569`) indicate
+[Windows error 1385](https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--1300-1699-).
+Windows denied the requested logon type before launching the worker.
+Check the batch logon assignments above and retry the existing task with
+`schtasks /Run /TN MBRC-Runner-QUIC`. Confirm that the state becomes
+Running and the Linux client can sync. If the task starts and exits,
+confirm the VM owns the address and check the profile, identity and store
+permissions.
+
+An administrator registering S4U for another account
+[must supply that account’s credential at registration](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks).
+S4U runs without a saved password. An operator with an existing encrypted
+PowerShell credential for this account can use `Import-Clixml` locally in
+place of the prompt. Never send that file or its contents to the client.
+Do not depend on network shares or credentials from an interactive login.
+From Linux run a sync, then verify a trusted commit. After replacing a
+client, update the firewall rule for the new host and remove the old host's
+access. Restart the task after changing enrollment.
+
+To remove the task and its dedicated rule, first let active builds finish.
+Run the following in administrator PowerShell.
+
+```powershell
+$name = 'MBRC-Runner-QUIC'
+Stop-ScheduledTask -TaskName $name
+Unregister-ScheduledTask -TaskName $name -Confirm
+Remove-NetFirewallRule -Name $name
+```
+
+Revocation, deleting an identity, and removing stored builds are separate
+operator actions. Keep the legacy workflow available for uncommitted changes,
+deployment and interactive MusicBee operations until replacements are ready.
