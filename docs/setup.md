@@ -29,6 +29,36 @@ run `cargo install --locked --path . --root "$HOME/.local"` from the runner
 checkout. Keep development builds separate from the verified release when
 you need both. Keep identity files outside the checkout.
 
+## Guided Linux setup
+
+With version 0.3.0 or later, start [guided Windows setup](#guided-windows-setup)
+first. When Windows asks you to pair the broker, run the Linux wizard.
+
+```sh
+mbrc-runner setup
+```
+
+Enter the Windows VM address once. Exchange only the public certificate
+lines and confirm both fingerprints as described below. Answer no to
+desktop pairing until the tray is ready. Rerun setup later to add it.
+Finish Windows task registration and firewall setup, then check both ends.
+
+```sh
+mbrc-runner doctor
+mbrc-runner check @build
+mbrc-runner desktop @desktop status
+```
+
+The desktop check is optional. When configured, a closed tray causes a
+desktop failure while the build result remains visible. Diagnostics never
+start MusicBee or submit a build. Setup stores private settings in
+`~/.config/mbrc-runner` and reuses the standard two-line `quic.env`
+and `desktop.env` profiles. It parses the files as data without running
+shell commands. It never replaces an existing profile or peer. Use
+`@build` for sync, verify, fetch and cancel, and `@desktop` for player
+controls. Explicit destinations still use the corresponding environment
+variable. The manual steps below are an alternative to the wizard.
+
 ## Use QUIC
 
 Both ends need the same runner revision. Complete pairing before running
@@ -245,6 +275,8 @@ on the NSIS finish page or open 64-bit administrator PowerShell and run
 $install = Join-Path $env:ProgramFiles 'MusicBee Remote Runner'
 & "$install\scripts\setup.ps1"
 ```
+
+Setup suggests the next step from installed identities, tools, tasks and rules. Press Enter to select the suggestion.
 
 - **initialize** creates or selects three limited local accounts. Save the
   passwords in your vault. Review the [permissions](isolation.md) before

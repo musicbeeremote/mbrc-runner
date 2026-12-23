@@ -42,7 +42,7 @@ struct Probe {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Status {
+pub struct Status {
     version: u8,
     worker: String,
     verification_enabled: bool,
@@ -119,13 +119,13 @@ pub fn verified(report: &Path) -> Result<verify::Job> {
 }
 
 pub fn fetch(report: &Path, alias: &str, parent: &Path) -> Result<()> {
-    destination(alias)?;
+    let endpoint = crate::client::Role::Build.resolve(alias)?;
     let job = verified(report)?;
     let hashes = job.plugin_sha256.ok_or("missing plugin hashes")?;
     let dir = tempfile::Builder::new()
         .prefix("plugin-")
         .tempdir_in(parent)?;
-    exchange(alias, |input, mut output| {
+    exchange(endpoint, |input, mut output| {
         send(
             &mut output,
             &Fetch {
@@ -285,23 +285,16 @@ fn transfer(
     Ok(report)
 }
 
-pub fn destination(alias: &str) -> Result<std::net::SocketAddr> {
-    Ok(alias
-        .strip_prefix("quic://")
-        .ok_or("expected quic://ip:port")?
-        .parse()?)
-}
-
 fn exchange<T>(
-    alias: &str,
+    endpoint: crate::client::Endpoint,
     request: impl FnOnce(Box<dyn Read>, Box<dyn Write>) -> Result<T>,
 ) -> Result<T> {
-    crate::quic::exchange(destination(alias)?, "MBRC_QUIC_IDENTITY", request)
+    crate::quic::exchange(endpoint.addr, &endpoint.identity, request)
 }
 
-pub fn check(alias: &str) -> Result<()> {
-    destination(alias)?;
-    let status: Status = exchange(alias, |mut input, mut output| {
+pub fn probe(alias: &str) -> Result<Status> {
+    let endpoint = crate::client::Role::Build.resolve(alias)?;
+    let status: Status = exchange(endpoint, |mut input, mut output| {
         send(
             &mut output,
             &Probe {
@@ -315,14 +308,18 @@ pub fn check(alias: &str) -> Result<()> {
     if status.version != 4 {
         return Err("unsupported check protocol".into());
     }
-    println!("{}", serde_json::to_string_pretty(&status)?);
+    Ok(status)
+}
+
+pub fn check(alias: &str) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(&probe(alias)?)?);
     Ok(())
 }
 
 pub fn cancel(alias: &str, id: &str) -> Result<()> {
-    destination(alias)?;
+    let endpoint = crate::client::Role::Build.resolve(alias)?;
     lifecycle::validate_job(id)?;
-    let response: Cancellation = exchange(alias, |mut input, mut output| {
+    let response: Cancellation = exchange(endpoint, |mut input, mut output| {
         send(
             &mut output,
             &Cancellation {
@@ -341,7 +338,7 @@ pub fn cancel(alias: &str, id: &str) -> Result<()> {
 }
 
 pub fn sync(repo: &Path, alias: &str, to: &str, verify: bool) -> Result<()> {
-    destination(alias)?;
+    let endpoint = crate::client::Role::Build.resolve(alias)?;
     let target = resolve(repo, to)?;
     let tree = files(repo, &target)?;
     stage::validate(&tree)?;
@@ -351,7 +348,7 @@ pub fn sync(repo: &Path, alias: &str, to: &str, verify: bool) -> Result<()> {
         target,
         tree,
     };
-    let report = exchange(alias, |input, output| {
+    let report = exchange(endpoint, |input, output| {
         transfer(repo, &request, input, output)
     })?;
     println!("{}", serde_json::to_string_pretty(&report)?);

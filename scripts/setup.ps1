@@ -16,6 +16,36 @@ function Show-Checks {
     Get-NetUDPEndpoint -LocalPort 44333,44334,44335 -ErrorAction SilentlyContinue | Format-Table LocalAddress,LocalPort,OwningProcess
     Get-NetFirewallRule -Name 'MBRC-Runner-*' -ErrorAction SilentlyContinue | Get-NetFirewallAddressFilter | Format-Table LocalAddress,RemoteAddress
 }
+function Get-NextStep {
+    if (!(Test-Path -LiteralPath $data)) { return 'initialize' }
+    foreach ($path in 'broker\external\identity.key','broker\client\peer.der','builder\server\peer.der','store','tools') {
+        if (!(Test-Path -LiteralPath "$data\$path")) {
+            Write-Host "Incomplete isolated installation. Inspect $data\$path before continuing."
+            return 'quit'
+        }
+    }
+    foreach ($path in 'tools\cargo\bin\cargo.exe','tools\bin\fnm.exe') {
+        if (!(Test-Path -LiteralPath "$data\$path")) {
+            Write-Host "Prepare builder tools first. Missing $data\$path. See docs\isolation.md."
+            return 'quit'
+        }
+    }
+    foreach ($role in 'Builder','Broker') {
+        $task = Get-ScheduledTask -TaskName "MBRC-Runner-$role" -ErrorAction SilentlyContinue
+        if (!$task) { return 'workers' }
+        if ($task.State -ne 'Running' -or $task.Actions.Execute -ne $runner) {
+            Write-Host "Inspect the existing $role startup task before continuing."
+            return 'quit'
+        }
+    }
+    if (!(Test-Path "$data\broker\external\peer.der") -or !(Get-NetFirewallRule -Name 'MBRC-Runner-Broker' -ErrorAction SilentlyContinue)) { return 'workers' }
+    if (Test-Path "$install\mbrc-tray.exe") {
+        if (!(Get-NetFirewallRule -Name 'MBRC-Runner-Desktop' -ErrorAction SilentlyContinue)) { return 'desktop' }
+        Write-Host 'Open MBRC Desktop from the Start menu without elevation.'
+    }
+    Write-Host 'Run mbrc-runner doctor on Linux to test the saved connections.'
+    return 'quit'
+}
 function Read-Address($Prompt) {
     $value = [ipaddress](Read-Host $Prompt)
     if ($value.AddressFamily -ne 'InterNetwork' -or $value.GetAddressBytes()[0] -in 0,127 -or $value.GetAddressBytes()[0] -ge 224) { throw 'Expected a unicast IPv4 address' }
@@ -27,7 +57,9 @@ function Add-Endpoint($Role,$Port) {
     New-NetFirewallRule -Name $name -DisplayName $name -Action Allow -Direction Inbound -Protocol UDP -Program $runner -LocalAddress $local -RemoteAddress $client -LocalPort $Port -Profile Private | Out-Null
 }
 function Read-Account($Role) {
-    $user = Read-Host "Local limited $Role account"
+    $suggested = @{Builder='mbrc-build';Broker='mbrc-broker';Desktop='mbrc-agent'}[$Role]
+    $user = Read-Host "Local limited $Role account [$suggested]"
+    if (!$user) { $user = $suggested }
     if ($user -notmatch '^[a-zA-Z0-9._-]+$') { throw 'Expected a local account name' }
     if (!(Get-LocalUser -Name $user -ErrorAction SilentlyContinue)) {
         if ((Read-Host "Create limited local account $user ? Type create") -ne 'create') { throw 'Cancelled' }
@@ -38,8 +70,11 @@ function Read-Account($Role) {
     $user
 }
 Show-Checks
+$next = Get-NextStep
+Write-Host "Recommended action $next"
 if ($Doctor) { return }
-$mode = Read-Host 'Choose initialize, workers, desktop or quit'
+$mode = Read-Host "Choose initialize, workers, desktop or quit [$next]"
+if (!$mode) { $mode = $next }
 if ($mode -eq 'initialize') {
     if (Test-Path -LiteralPath $data) { throw 'Existing installation. Use workers or desktop.' }
     $roles = @{Broker=Read-Account Broker;Builder=Read-Account Builder;Desktop=Read-Account Desktop}
@@ -58,7 +93,8 @@ if ((Get-NetConnectionProfile -InterfaceIndex $interface.InterfaceIndex).Network
 if ($mode -eq 'desktop') {
     if ((Read-Host "Allow only $client to reach $runner at ${local}:44335 UDP? Type allow") -ne 'allow') { return }
     Add-Endpoint Desktop 44335
-    Write-Host 'Run scripts\start-desktop.ps1 in the limited desktop session.'
+    if (Test-Path "$install\mbrc-tray.exe") { Write-Host 'Open MBRC Desktop from the Start menu without elevation.' }
+    else { Write-Host 'Run scripts\start-desktop.ps1 in the limited desktop session.' }
     return
 }
 if (!(Test-Path "$data\builder\server\peer.der") -or !(Test-Path "$data\tools\cargo\bin\cargo.exe") -or !(Test-Path "$data\tools\bin\fnm.exe")) { throw 'Finish initialization and tool provisioning first' }

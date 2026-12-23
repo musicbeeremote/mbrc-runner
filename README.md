@@ -22,6 +22,9 @@ run `bash scripts/install-linux.sh` to verify the latest stable release and
 install it in `~/.local/bin`. Use `bash scripts/install-linux.sh --check`
 to verify an existing installation. See [prerequisites and pairing](docs/setup.md).
 
+On 0.3.0 or later, run `mbrc-runner setup` to pair or reuse existing profiles,
+then `mbrc-runner doctor` to check the connections. See the [guided Linux setup](docs/setup.md#guided-linux-setup).
+
 ## Try it
 
 Install Git and Rust through rustup. Run from this repository with a local
