@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$PortableRoot,
-    [Parameter(Mandatory)][ValidateSet('status','start','stop','restart','deploy')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('metrics','status','start','stop','restart','deploy')][string]$Action,
     [string]$Bundle,
     [string]$ReportSha256
 )
@@ -24,7 +24,7 @@ function Get-Player {
     $players[0]
 }
 
-function Test-Api($Player) {
+function Test-Api($Player, $Watch) {
     if (!$Player -or $Player.HasExited) { return $false }
     $listeners = & "$env:SystemRoot\System32\netstat.exe" -ano -p TCP
     if (!($listeners -match ("^\s*TCP\s+(127\.0\.0\.1|0\.0\.0\.0):3000\s+0\.0\.0\.0:0\s+\S+\s+" + $Player.Id + '\s*$'))) { return $false }
@@ -33,9 +33,36 @@ function Test-Api($Player) {
         $request.Proxy = $null
         $request.AllowAutoRedirect = $false
         $request.Timeout = 2000
+        if ($Watch) { $Watch.Start() }
         $response = $request.GetResponse()
+        if ($Watch) { $Watch.Stop() }
         try { return $response.StatusCode -eq 200 -and !$Player.HasExited } finally { $response.Dispose() }
     } catch { return $false }
+}
+
+function Get-Metrics {
+    $player = Get-Player
+    if (!$player) { return '{"state":"stopped"}' }
+    $connections = @(Get-NetTCPConnection -ErrorAction Stop | Where-Object {
+        $_.OwningProcess -eq $player.Id -and $_.LocalPort -eq 3000 -and $_.State -eq 'Established'
+    }).Count
+    $watch = [Diagnostics.Stopwatch]::new()
+    $ready = Test-Api $player $watch
+    $player.Refresh()
+    if ($player.HasExited) { return '{"state":"stopped"}' }
+    $latency = if ($ready) { $watch.ElapsedMilliseconds } else { $null }
+    [ordered]@{
+        state = 'running'
+        pid = $player.Id
+        started_ms = ([DateTimeOffset]$player.StartTime).ToUnixTimeMilliseconds()
+        private_bytes = $player.PrivateMemorySize64
+        working_set_bytes = $player.WorkingSet64
+        handles = $player.HandleCount
+        threads = $player.Threads.Count
+        cpu_ms = [long]$player.TotalProcessorTime.TotalMilliseconds
+        connections = $connections
+        api_ms = $latency
+    } | ConvertTo-Json -Compress
 }
 
 function Stop-Player {
@@ -78,6 +105,8 @@ function Update-Player {
         throw $failure
     }
 }
+
+if ($Action -eq 'metrics') { Get-Metrics; return }
 
 switch ($Action) {
     'start' { Start-Player }

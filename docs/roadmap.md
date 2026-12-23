@@ -62,3 +62,44 @@ MusicBee operations in a separate desktop companion. Use local IPC restricted
 to the intended identities. Require an explicit deployment request for a
 specific verified build. Test disconnected and stale companion states.
 Provide preview, installation and removal procedures for both components.
+
+## Monitor MusicBee
+
+Use runner 0.4.0 on both machines and start the limited desktop companion.
+Warm up the portable player and confirm one healthy sample before collecting
+eight hours of observations at five-minute intervals.
+
+```sh
+mbrc-runner monitor @desktop &&
+  mbrc-runner monitor @desktop 97 300 > musicbee.jsonl
+```
+
+The client flushes a JSON line for every attempt. A null sample means the
+companion could not return usable metrics. A stopped player has its own state.
+The final line reports peak private bytes, working set, handles and threads
+and nearest-rank p50 and p95 for successful local capabilities probes in
+milliseconds. CPU milliseconds are cumulative for the process. Compare deltas
+within one PID and start time. TCP counts on port 3000 include other traffic
+and cannot establish how many authenticated clients are exercising the plugin.
+
+A missing summary means the run was interrupted. The command exits unsuccessfully
+on lost samples, scheduling overruns, API failures, stopped players or changes
+to process identity. Investigate restarts against Windows events before calling
+them crashes. Compare warmed-up and final resource trends separately. A healthy
+exit alone cannot rule out memory leaks or failures between samples.
+
+### Plugin release evidence
+
+For [plugin robustness testing](https://github.com/musicbeeremote/mbrc-plugin/issues/366),
+record the candidate commit, architecture, workload, baseline and final values.
+Keep the NAS read-only. Use an isolated disposable library with synthetic tracks
+and no NAS mapping for mutations, recovery and upgrade tests.
+
+- Exercise two real clients during the soak with playback changes, paging and
+  reconnects. Record client errors and latency independently of the local probe.
+- Run 20 lifecycle cycles with clients attached. Check shutdown, restart,
+  log growth and recovery from interrupted cache writes.
+- Exercise network loss, legacy and v6 behavior, concurrent playlist and queue
+  changes, virtual tracks and resync on the disposable library.
+- Rehearse the [plugin release](https://github.com/musicbeeremote/mbrc-plugin/issues/367)
+  including an upgrade and rollback. Review evidence for personal data before sharing.

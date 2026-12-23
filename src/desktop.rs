@@ -19,6 +19,7 @@ use std::{
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
     Status {},
+    Metrics {},
     Start {},
     Stop {},
     Restart {},
@@ -29,6 +30,7 @@ impl Request {
     fn name(&self) -> &'static str {
         match self {
             Self::Status {} => "status",
+            Self::Metrics {} => "metrics",
             Self::Start {} => "start",
             Self::Stop {} => "stop",
             Self::Restart {} => "restart",
@@ -47,6 +49,7 @@ pub struct Reply {
 fn perform(destination: &str, args: &[OsString]) -> Result<Reply> {
     let endpoint = crate::client::Role::Desktop.resolve(destination)?;
     let (request, bundle) = match args {
+        [op] if op == "metrics" => (Request::Metrics {}, None),
         [op] if op == "status" => (Request::Status {}, None),
         [op] if op == "start" => (Request::Start {}, None),
         [op] if op == "stop" => (Request::Stop {}, None),
@@ -78,6 +81,11 @@ fn perform(destination: &str, args: &[OsString]) -> Result<Reply> {
         return Err(reply.message.into());
     }
     Ok(reply)
+}
+
+pub fn metrics(destination: &str) -> Result<crate::monitor::Sample> {
+    let reply = perform(destination, &["metrics".into()])?;
+    Ok(serde_json::from_str(&reply.message)?)
 }
 
 pub fn status(destination: &str) -> Result<Reply> {
