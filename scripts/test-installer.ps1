@@ -19,6 +19,13 @@ if ((Get-FileHash "$root\mbrc-runner.exe").Hash -ne $hash) { throw 'Installed bi
 if ((& "$root\mbrc-runner.exe" --version) -ne $version) { throw 'Version mismatch' }
 if ((Get-ItemProperty $registry).DisplayVersion -ne $version.Split(' ')[1]) { throw 'Registry mismatch' }
 & "$PSScriptRoot\test-plugin.ps1" -Installer "$root\scripts\install-plugin.ps1"
+foreach ($binary in 'mbrc-runner.exe', 'mbrc-tray.exe') {
+    $lock = [IO.File]::OpenRead("$root\$binary")
+    try {
+        $blocked = Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru
+        if ($blocked.ExitCode -ne 32) { throw "Expected busy installer for $binary" }
+    } finally { $lock.Dispose() }
+}
 $tray = Join-Path $root 'mbrc-tray.exe'
 $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'MBRC Desktop\MBRC Desktop.lnk'
 if (!(Test-Path -LiteralPath $shortcut)) { throw 'Tray shortcut missing' }
@@ -29,7 +36,7 @@ $check = Start-Process $tray -ArgumentList '--self-test' -PassThru
 if (!$check.WaitForExit(15000) -or $check.ExitCode -ne 0) { throw 'Native tray test failed' }
 & powershell.exe -STA -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$root\scripts\tray-dialog.ps1" Test
 if ($LASTEXITCODE) { throw 'Tray settings dialog test failed' }
-foreach ($path in 'scripts\tray-dialog.ps1', 'profiles\plugin.ps1', 'scripts\setup.ps1', 'scripts\start-desktop.ps1', 'scripts\desktop-action.ps1', 'scripts\register-quic.ps1', 'scripts\initialize-roles.ps1', 'scripts\new-test-tracks.ps1', 'scripts\install-plugin.ps1', 'docs\isolation.md', 'docs\setup.md') {
+foreach ($path in 'scripts\tray-dialog.ps1', 'profiles\plugin.ps1', 'scripts\setup.ps1', 'scripts\start-desktop.ps1', 'scripts\desktop-action.ps1', 'scripts\register-quic.ps1', 'scripts\initialize-roles.ps1', 'scripts\install-plugin.ps1', 'docs\isolation.md', 'docs\setup.md') {
     if ((Get-FileHash "$root\$path").Hash -ne (Get-FileHash $path).Hash) { throw "File mismatch $path" }
 }
 foreach ($file in Get-ChildItem "$root\scripts\*.ps1") {

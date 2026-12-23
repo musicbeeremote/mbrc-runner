@@ -21,8 +21,8 @@ try {
     }
     $portable = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'portable test')
     New-Item -Path "$portable\MusicBee.exe" -ItemType File | Out-Null
-    $first = & "$Install\scripts\new-test-tracks.ps1" -PortableRoot $portable.FullName -Count 2
-    $second = & "$Install\scripts\new-test-tracks.ps1" -PortableRoot $portable.FullName -Count 1
+    $first = & "$Install\mbrc-runner.exe" test-tracks $portable.FullName 2
+    $second = & "$Install\mbrc-runner.exe" test-tracks $portable.FullName 1
     if ($first -eq $second -or @(Get-ChildItem -LiteralPath $first).Count -ne 2) { throw 'Test batch overwritten' }
     if ((Get-ChildItem -LiteralPath $second).Length -ne 529244) { throw 'Unexpected WAV size' }
 } finally {

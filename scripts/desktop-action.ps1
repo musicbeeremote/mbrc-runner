@@ -24,7 +24,7 @@ function Get-Player {
     $players[0]
 }
 
-function Test-Api($Player, $Watch) {
+function Test-Api($Player) {
     if (!$Player -or $Player.HasExited) { return $false }
     $listeners = & "$env:SystemRoot\System32\netstat.exe" -ano -p TCP
     if (!($listeners -match ("^\s*TCP\s+(127\.0\.0\.1|0\.0\.0\.0):3000\s+0\.0\.0\.0:0\s+\S+\s+" + $Player.Id + '\s*$'))) { return $false }
@@ -33,9 +33,7 @@ function Test-Api($Player, $Watch) {
         $request.Proxy = $null
         $request.AllowAutoRedirect = $false
         $request.Timeout = 2000
-        if ($Watch) { $Watch.Start() }
         $response = $request.GetResponse()
-        if ($Watch) { $Watch.Stop() }
         try { return $response.StatusCode -eq 200 -and !$Player.HasExited } finally { $response.Dispose() }
     } catch { return $false }
 }
@@ -43,14 +41,15 @@ function Test-Api($Player, $Watch) {
 function Get-Metrics {
     $player = Get-Player
     if (!$player) { return '{"state":"stopped"}' }
-    $connections = @(Get-NetTCPConnection -ErrorAction Stop | Where-Object {
-        $_.OwningProcess -eq $player.Id -and $_.LocalPort -eq 3000 -and $_.State -eq 'Established'
-    }).Count
-    $watch = [Diagnostics.Stopwatch]::new()
-    $ready = Test-Api $player $watch
+    $sockets = @(Get-NetTCPConnection -ErrorAction Stop | Where-Object {
+        $_.OwningProcess -eq $player.Id -and $_.LocalPort -eq 3000
+    })
+    $connections = @($sockets | Where-Object State -eq 'Established').Count
+    $owned = @($sockets | Where-Object {
+        $_.State -eq 'Listen' -and $_.LocalAddress -in '127.0.0.1','0.0.0.0'
+    }).Count -gt 0
     $player.Refresh()
     if ($player.HasExited) { return '{"state":"stopped"}' }
-    $latency = if ($ready) { $watch.ElapsedMilliseconds } else { $null }
     [ordered]@{
         state = 'running'
         pid = $player.Id
@@ -61,7 +60,7 @@ function Get-Metrics {
         threads = $player.Threads.Count
         cpu_ms = [long]$player.TotalProcessorTime.TotalMilliseconds
         connections = $connections
-        api_ms = $latency
+        api_owned = $owned
     } | ConvertTo-Json -Compress
 }
 

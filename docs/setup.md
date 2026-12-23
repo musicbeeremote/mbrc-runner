@@ -136,7 +136,24 @@ including access to its writable caches and identity. Use a separate VM for
 a different trust domain.
 
 [Verify the Windows download](release.md) before running setup. Stop any
-existing worker before upgrading. The installer leaves accounts, startup tasks,
+existing worker before upgrading. In 0.4.0 setup checks both executables before
+writing files. If either is busy, exit the tray and any foreground companion.
+Wait for builds to finish. For an isolated installation, run the following in
+elevated PowerShell, choose Retry and restart the tasks after setup completes.
+
+```powershell
+Stop-ScheduledTask -TaskName MBRC-Runner-Broker
+Stop-ScheduledTask -TaskName MBRC-Runner-Builder
+```
+
+After setup run
+
+```powershell
+Start-ScheduledTask -TaskName MBRC-Runner-Builder
+Start-ScheduledTask -TaskName MBRC-Runner-Broker
+```
+
+Silent setup exits with code 32 if the files are busy. The installer leaves accounts, startup tasks,
 identities and firewall rules under operator control. In PowerShell set
 
 ```powershell
@@ -299,7 +316,10 @@ companion, revoke its peer and remove only the MBRC-Runner-Desktop rule.
 
 ### Use the optional Windows tray
 
-Select **Desktop tray** in the Windows installer. It installs the executable
+Select **Desktop tray** in the Windows installer. Starting with 0.4.0 you can
+choose **Open Desktop settings** on the Finish page to open the shortcut
+through the signed-in Explorer shell. If the dialog does not appear, use
+the Start menu as described below. It installs the executable
 and Start menu entries for the machine. Only the interactive user who opts in
 gets a sign-in entry. No administrator console or desktop shortcut is needed
 for normal use.
