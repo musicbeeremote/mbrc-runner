@@ -2,6 +2,7 @@ mod bundle;
 mod client;
 mod desktop;
 mod lifecycle;
+mod monitor;
 mod quic;
 mod stage;
 mod transport;
@@ -13,7 +14,7 @@ use std::io;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-const USAGE: &str = "mbrc-runner setup\nmbrc-runner doctor\nmbrc-runner pair <identity> client|server\nmbrc-runner check <destination>\nmbrc-runner plan <repository> [target] [--from <base>]\nmbrc-runner stage <repository> <store> [target] [--from <base>]\nmbrc-runner sync <repository> <destination> [target]\nmbrc-runner verify <repository> <destination> [target]\nmbrc-runner fetch <report.json> <destination> <output-parent>\nmbrc-runner cancel <destination> <job-id>\nmbrc-runner worker <root> [--profile <absolute-path>]\nmbrc-runner quic-init <identity> server|client\nmbrc-runner quic-enroll <identity> <peer-certificate> <sha256>\nmbrc-runner quic-revoke <identity>\nmbrc-runner quic-broker <ip:port> <server-identity> <loopback:port> <client-identity>\nmbrc-runner quic-listen <ip:port> <identity> <root> [--profile <absolute-path>]\nmbrc-runner desktop <destination> status|start|stop|restart\nmbrc-runner desktop <destination> deploy <report.json> <bundle>\nmbrc-runner quic-desktop <ip:port> <identity> <portable-root>\ndestination = quic://ip:port, @build or @desktop";
+const USAGE: &str = "mbrc-runner setup\nmbrc-runner doctor\nmbrc-runner pair <identity> client|server\nmbrc-runner check <destination>\nmbrc-runner plan <repository> [target] [--from <base>]\nmbrc-runner stage <repository> <store> [target] [--from <base>]\nmbrc-runner sync <repository> <destination> [target]\nmbrc-runner verify <repository> <destination> [target]\nmbrc-runner fetch <report.json> <destination> <output-parent>\nmbrc-runner cancel <destination> <job-id>\nmbrc-runner worker <root> [--profile <absolute-path>]\nmbrc-runner quic-init <identity> server|client\nmbrc-runner quic-enroll <identity> <peer-certificate> <sha256>\nmbrc-runner quic-revoke <identity>\nmbrc-runner quic-broker <ip:port> <server-identity> <loopback:port> <client-identity>\nmbrc-runner quic-listen <ip:port> <identity> <root> [--profile <absolute-path>]\nmbrc-runner monitor <destination> [samples] [interval-seconds]\nmbrc-runner desktop <destination> status|start|stop|restart\nmbrc-runner desktop <destination> deploy <report.json> <bundle>\nmbrc-runner quic-desktop <ip:port> <identity> <portable-root>\ndestination = quic://ip:port, @build or @desktop";
 
 #[derive(Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -118,6 +119,9 @@ fn run() -> Result<(), String> {
     let [cmd, repo, rest @ ..] = args.as_slice() else {
         return Err(USAGE.into());
     };
+    if cmd == "monitor" {
+        return monitor::run(repo.to_str().ok_or(USAGE)?, rest).map_err(|e| e.to_string());
+    }
     if cmd == "desktop-worker" && rest.is_empty() {
         return desktop::worker(Path::new(repo)).map_err(|e| e.to_string());
     }
