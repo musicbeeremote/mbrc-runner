@@ -144,6 +144,11 @@ fn execute(root: &Path, mut input: impl Read) -> Result<String> {
             .arg("-ReportSha256")
             .arg(pin);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
     let output = command.stdin(Stdio::null()).output()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {

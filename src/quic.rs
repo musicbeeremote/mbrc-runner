@@ -350,7 +350,10 @@ async fn spawn_worker(
     output: &mut quinn::SendStream,
     logs: &mut quinn::SendStream,
 ) -> Result<()> {
-    let mut child = tokio::process::Command::new(worker.get_program())
+    let mut command = tokio::process::Command::new(worker.get_program());
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    let mut child = command
         .args(worker.get_args())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

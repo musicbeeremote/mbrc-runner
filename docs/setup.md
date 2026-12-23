@@ -258,9 +258,58 @@ tasks. Restart the builder and broker after installation. Keep your paired
 identities outside the installation. To remove desktop access, close the
 companion, revoke its peer and remove only the MBRC-Runner-Desktop rule.
 
+### Use the optional Windows tray
+
+Select **Desktop tray** in the Windows installer. It installs the executable
+and Start menu entries for the machine. Only the interactive user who opts in
+gets a sign-in entry. No administrator console or desktop shortcut is needed
+for normal use.
+
+1. Stop the old foreground companion and close the test MusicBee. Keep the
+   existing desktop account, pairing directory and scoped UDP 44335 rule.
+   The tray uses the same runner executable and the same desktop identity.
+2. As your usual desktop user, open **Start > MBRC Desktop > Desktop settings**
+   without elevation. Enter the separate limited Windows account, the VM
+   IPv4 address and the local portable folder containing MusicBee.exe. Use
+   a writable test folder accessible to that account.
+3. Choose **Start when I sign in** for per-user startup. **Save the Windows
+   login in Credential Manager** is optional. Leave it off to enter the test
+   account password on each launch. Saving the login lets programs running
+   as your usual user retrieve that credential. Use a dedicated test password.
+4. Save the settings and enter the limited account's Windows password.
+   The launcher stays under your usual account. The tray process, listener
+   and test player run in the interactive session under the limited account.
+   Open the notification area overflow if the icon is hidden.
+5. For a new desktop identity use **Pair Linux client** with the Linux
+   command below. Exchange only public certificates and verify both full
+   fingerprints on both machines. Confirm the connection with
+   `mbrc-runner desktop "$desktop" status`. An existing paired desktop
+   can skip this step.
+
+The icon opens a menu with player controls, listener state, pairing,
+revocation, logs, settings and exit. **Connect read-only library** uses
+the optional direct UNC share and drive letter configured in settings.
+Enter a NAS account restricted to read-only by the file server. Windows
+prompts independently for this temporary mapping. The launcher never
+stores the NAS password. The tray makes no automatic network mapping.
+Disconnect the library before destructive tests and use a disposable
+local library containing only synthetic tracks.
+
+**Settings** closes the current companion before editing the profile.
+**Exit** offers to stop the player and closes the managed listener.
+Finish deployments first. If the listener fails to bind, check the selected
+address and close any duplicate companion, then choose **Start listener**.
+The limited user's log is under `%LOCALAPPDATA%\MBRC-Runner\desktop.log`.
+
+Before uninstalling, exit the tray and use **Remove my desktop settings**
+under each participating sign-in to clear the saved Windows login,
+per-user startup entry and settings. The machine uninstaller cannot clear
+other users' credentials. Revoke the desktop client separately when retiring
+that pairing. Uninstalling the tray preserves the portable player and its data.
+
 ### Pair the interactive desktop
 
-Sign into the limited test desktop. In ordinary PowerShell set `$portable` to
+For the foreground alternative, sign into the limited test desktop. In ordinary PowerShell set `$portable` to
 the absolute portable folder and `$ip` to the VM IPv4 address. Run
 
 ```powershell

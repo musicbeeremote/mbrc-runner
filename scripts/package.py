@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = ["LICENSE", "README.md", "docs/setup.md", "docs/worker.md", "docs/roadmap.md", "docs/release.md", "docs/isolation.md"]
-WINDOWS = ["profiles/plugin.ps1", "scripts/setup.ps1", "scripts/start-desktop.ps1", "scripts/desktop-action.ps1", "scripts/register-quic.ps1", "scripts/initialize-roles.ps1", "scripts/new-test-tracks.ps1", "scripts/install-plugin.ps1"]
+WINDOWS = ["scripts/tray-dialog.ps1", "profiles/plugin.ps1", "scripts/setup.ps1", "scripts/start-desktop.ps1", "scripts/desktop-action.ps1", "scripts/register-quic.ps1", "scripts/initialize-roles.ps1", "scripts/new-test-tracks.ps1", "scripts/install-plugin.ps1"]
 
 
 def version_for(tag):
@@ -92,6 +92,10 @@ def package(platform, binary, dist, version):
             dest.parent.mkdir(exist_ok=True)
             shutil.copyfile(ROOT / file, dest)
         if windows:
+            tray = binary.with_name("mbrc-tray.exe")
+            if version != tomllib.loads((ROOT / "tray/Cargo.toml").read_text())["package"]["version"]:
+                raise SystemExit("Tray package version mismatch")
+            shutil.copy2(tray, stage / tray.name)
             with zipfile.ZipFile(dist / f"{name}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
                 for file in sorted(stage.rglob("*")):
                     if file.is_file():
