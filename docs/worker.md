@@ -1,31 +1,6 @@
 # Snapshot worker
 
-## Setup
-
-For a new Linux machine or a direct UDP connection, start with the
-[setup guide](setup.md). The following SSH instructions are optional
-when the VM runs a QUIC listener.
-
-Build the same revision on both machines with `cargo build --release --locked`.
-On the disposable Windows VM, install the executable outside the snapshot
-root. Create an empty, private root on a local disk for an unprivileged worker
-account. Keep personal credentials, build profiles and other projects out of
-that account. Use a separate root per project.
-
-Configure SSH to force the following command for that account, substituting
-absolute paths chosen by the operator.
-
-```text
-mbrc-runner.exe worker <root>
-```
-
-Disable shell access, forwarding and PTY allocation. The client sends the
-fixed command name `mbrc-runner-sync`. The server must ignore the original
-command and run the worker directly with binary stdin and stdout. Keep login
-banners and diagnostic output off stdout. Check that the account cannot run
-other commands before using it. Configure a local SSH alias with its identity
-and verify the host key independently. The client requires an existing trusted
-host key and noninteractive authentication.
+Use the [guided setup](setup.md#guided-windows-setup) and [role isolation](isolation.md) instructions.
 
 ## Enable verification
 
@@ -39,54 +14,10 @@ rustup and fnm installations in `cargo`, `rustup` and `bin`. Install MSBuild,
 toolchain including the i686 MSVC target. Provision the web toolchain and
 dependency caches for the worker account.
 
-Configure the SSH forced command with both absolute paths.
-
-```text
-mbrc-runner.exe worker <root> --profile <absolute-path-to-plugin.ps1>
-```
-
 Only enable builds for trusted sources on an isolated, disposable VM. Code
 runs with the worker's privileges and has access to its writable caches, jobs
 and snapshots. A fresh job directory isolates build outputs across runs.
 It provides no security boundary against a malicious build.
-
-## Add a dedicated key to an existing Windows agent
-
-The [installer](../scripts/install-worker.ps1) supports an existing agent
-with a protected `bin` directory, a writable `tools` directory and a separate
-authorized keys file. Use a simple absolute agent path without spaces. Check
-that the worker account can read but cannot change `bin` and the keys file.
-The operator must retain write access to both. The existing account must
-already accept key authentication. The restriction applies only to the new
-key. Existing keys retain their original permissions.
-
-1. Create a dedicated Ed25519 key on the client and configure the SSH alias
-   with that identity, `IdentitiesOnly yes` and `ControlPath none`. Reusing
-   an existing SSH master could select a session authenticated with a
-   different key. Keep the private key on the client.
-2. Stage `mbrc-runner.exe` and `plugin.ps1` in a bundle directory. Create
-   `tools/runner/store` under the agent root. Verify the SHA-256 of both
-   files against trusted build outputs.
-3. From an operator-controlled copy of the installer, run the preview
-   below in PowerShell. Supply the public key type and base64 data without
-   its trailing comment. Check the displayed paths, then run the same
-   command with `-Apply` as administrator.
-
-```powershell
-.\scripts\install-worker.ps1 -AgentRoot $root -AuthorizedKeys $keys -Bundle $bundle -Key $publicKey -BinaryHash $exeHash -ProfileHash $profileHash
-```
-
-The installer pins the tools directory in `bin/runner/tools.txt`, which
-takes precedence over `MBRC_TOOLS`. It appends a restricted forced-command
-entry without changing the SSH service configuration. Repeating an identical
-install is safe. A differing binary or profile requires a reviewed upgrade.
-Test the new alias with `sync` before using `verify`.
-
-To revoke access, remove only the dedicated key's entry from the authorized
-keys file and end any sessions authenticated with it. With the worker idle,
-remove the dedicated `bin/runner` installation and `tools/runner` data only
-after saving any required artifacts. Remove the dedicated client alias and
-retire the key. Leave the legacy agent and its tools intact.
 
 ## Build cache
 
@@ -103,20 +34,20 @@ threshold is an operator default and cannot guarantee a build will fit.
 Each command uses a new QUIC connection with TLS 1.3, ALPN `mbrc-runner/1`
 and mutually authenticated, explicitly enrolled certificates. Both ends
 check the exact peer certificate in addition to standard TLS validation.
-A bidirectional stream carries the same worker protocol as SSH. A separate
+A bidirectional stream carries the worker protocol. A separate
 server-initiated stream carries diagnostic output. The listener launches
 its own executable with the locally selected worker arguments.
 
 The listener binds only when explicitly launched, caps concurrent sessions
 at eight, allows ten seconds for connection setup and five minutes for
-request upload. The build lock applies across transports when both use
+request upload. The build lock applies across listeners using
 the same store. Only the operator chooses the executable, profile and
 workspace. Revoking a peer prevents new requests. Stop the listener and
 restart it when replacing a peer.
 
 ## Sync protocol v1
 
-One SSH session carries one sync. JSON frames have a four-byte big-endian
+One QUIC connection carries one sync. JSON frames have a four-byte big-endian
 length followed by at most 16 MiB of UTF-8 JSON. Both ends order paths by
 their UTF-8 bytes.
 
@@ -143,7 +74,7 @@ The worker holds its lock through publication and all build stages. It copies
 the published tree to a new job directory and invokes the operator profile
 with `-Stage build`, `-Stage rust` and `-Stage csharp` in order. C# tests
 use the Release assemblies with `--no-build`. Stage failure, a missing
-Release DLL or a 30-minute stage timeout stops the sequence.
+Release bundle file or a 30-minute stage timeout stops the sequence.
 
 The final frame extends the sync report with `job`. Durations are in
 milliseconds. Counts are parsed from English Rust and Microsoft.Testing.Platform
@@ -152,7 +83,7 @@ determine test success. Retrying verification starts a fresh job.
 
 ## Cancellation protocol v3
 
-A second SSH session sends one framed JSON object with `version` set to 3
+A second QUIC connection sends one framed JSON object with `version` set to 3
 and `cancel` set to the job ID from the log. This request is available only
 on workers with verification enabled. It bypasses the build lock and
 atomically renames that job's running marker. The returned frame echoes
@@ -183,6 +114,34 @@ a full sync. Never build in a published generation.
 
 ## Connection check
 
-A framed request with only `version` set to 4 probes the worker without
+A framed request with `version` set to 4 and `check` set to true probes the worker without
 taking the build lock. The response includes `version`, `worker` (the package
 version) and `verification_enabled` (whether a profile was supplied).
+
+## Retrieve a verified plugin bundle (protocol v5, unreleased)
+
+Upgrade both the client and the verification worker before using this command.
+Version 0.1.0 does not produce the required hashes. Save the original report
+on the trusted client and review the target commit before using its output.
+
+```sh
+mbrc-runner verify "$repo" "$MBRC_DESTINATION" "$commit" > verification.json &&
+  mbrc-runner fetch verification.json "$MBRC_DESTINATION" .
+```
+
+The worker requires three nonempty Release files in the net48 output directory,
+each at most 64 MiB. It compares SHA-256 hashes after the build and again after
+tests. A passing report includes `job.plugin_sha256` in the fixed order
+`mb_remote.dll`, `mbrc_core.dll`, `mbrc-helper.exe`. Profiles producing only
+one DLL must be updated before upgrading.
+
+The framed request contains `version` 5 and `fetch` with the job ID. Only
+the latest successful job can be retrieved. A busy worker rejects the request.
+The response contains the three files in order, each preceded by an unsigned
+64-bit big-endian byte count. The client checks each digest against the saved
+report and prints a fresh directory under the selected parent on success.
+Failed transfers discard the temporary directory.
+
+This checks consistency with the trusted report. A compromised builder can
+supply malicious files and matching hashes. Keep unreviewed code away from
+the desktop. Fetch never installs or executes the files.

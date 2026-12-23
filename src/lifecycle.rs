@@ -67,6 +67,17 @@ struct History {
     successful: Option<String>,
 }
 
+pub fn latest_success(root: &Path, id: &str) -> Result<()> {
+    validate_job(id)?;
+    let path = root.join("history.json");
+    stage::check(&path, false)?;
+    let history: History = serde_json::from_reader(fs::File::open(path)?)?;
+    if history.successful.as_deref() != Some(id) {
+        return Err("job is not the latest successful verification".into());
+    }
+    Ok(())
+}
+
 fn trim(root: &Path, entries: &mut Vec<String>, prefix: &str, keep: Option<&str>) -> Result<()> {
     if entries.iter().any(|id| !valid(id, prefix)) {
         return Err("invalid retention entry".into());

@@ -1,10 +1,10 @@
 [package]
 name = "mbrc-runner"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/musicbeeremote/mbrc-runner"
-description = "Sync and verify committed source on a Windows worker over SSH or QUIC"
+description = "Sync and verify committed source on a Windows worker over QUIC"
 publish = false
 
 [dependencies]

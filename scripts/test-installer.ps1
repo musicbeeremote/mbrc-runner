@@ -18,8 +18,14 @@ if ((Get-FileHash "$root\THIRD-PARTY-NOTICES.txt").Hash -ne (Get-FileHash $notic
 if ((Get-FileHash "$root\mbrc-runner.exe").Hash -ne $hash) { throw 'Installed binary mismatch' }
 if ((& "$root\mbrc-runner.exe" --version) -ne $version) { throw 'Version mismatch' }
 if ((Get-ItemProperty $registry).DisplayVersion -ne $version.Split(' ')[1]) { throw 'Registry mismatch' }
-foreach ($path in 'profiles\plugin.ps1', 'scripts\install-worker.ps1', 'scripts\register-quic.ps1', 'scripts\initialize-roles.ps1', 'scripts\new-test-tracks.ps1', 'docs\isolation.md', 'docs\setup.md') {
+& "$PSScriptRoot\test-plugin.ps1" -Installer "$root\scripts\install-plugin.ps1"
+foreach ($path in 'profiles\plugin.ps1', 'scripts\setup.ps1', 'scripts\start-desktop.ps1', 'scripts\desktop-action.ps1', 'scripts\register-quic.ps1', 'scripts\initialize-roles.ps1', 'scripts\new-test-tracks.ps1', 'scripts\install-plugin.ps1', 'docs\isolation.md', 'docs\setup.md') {
     if ((Get-FileHash "$root\$path").Hash -ne (Get-FileHash $path).Hash) { throw "File mismatch $path" }
+}
+foreach ($file in Get-ChildItem "$root\scripts\*.ps1") {
+    $errors = $null
+    [void][Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
+    if ($errors.Count) { throw "$file $errors" }
 }
 if ($env:GITHUB_ACTIONS -eq 'true' -and $env:MBRC_TEST_ROLES -eq 'github-hosted') {
     & "$PSScriptRoot\test-roles.ps1" -Install $root

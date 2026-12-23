@@ -1,5 +1,5 @@
 use crate::{
-    Tree, files, lifecycle, resolve,
+    Tree, bundle, files, lifecycle, resolve,
     stage::{self, Report, Result},
     verify,
 };
@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,9 +48,17 @@ struct Status {
     verification_enabled: bool,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fetch {
+    version: u8,
+    fetch: String,
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Request {
+    Fetch(Fetch),
     Probe(Probe),
     Sync(Sync),
     Cancel(Cancellation),
@@ -59,7 +66,7 @@ enum Request {
 
 const LIMIT: usize = 16 << 20;
 
-fn send(w: &mut impl Write, value: &impl Serialize) -> Result<()> {
+pub(crate) fn send(w: &mut impl Write, value: &impl Serialize) -> Result<()> {
     let bytes = serde_json::to_vec(value)?;
     if bytes.len() > LIMIT {
         return Err("message too large".into());
@@ -70,7 +77,7 @@ fn send(w: &mut impl Write, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-fn receive<T: DeserializeOwned>(r: &mut impl Read) -> Result<T> {
+pub(crate) fn receive<T: DeserializeOwned>(r: &mut impl Read) -> Result<T> {
     let mut len = [0; 4];
     r.read_exact(&mut len)?;
     let len = u32::from_be_bytes(len) as usize;
@@ -88,6 +95,49 @@ impl Drop for WorkerLock {
     fn drop(&mut self) {
         let _ = self.0.unlock();
     }
+}
+
+fn lock_worker(root: &Path) -> Result<WorkerLock> {
+    let lock = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join("worker.lock"))?;
+    lock.try_lock().map_err(|_| "worker busy")?;
+    Ok(WorkerLock(lock))
+}
+
+pub fn verified(report: &Path) -> Result<verify::Job> {
+    let response: Response =
+        serde_json::from_reader(std::fs::File::open(report)?.take(LIMIT as u64))?;
+    let job = response
+        .job
+        .filter(|job| job.passed)
+        .ok_or("successful verification required")?;
+    lifecycle::validate_job(&job.id)?;
+    Ok(job)
+}
+
+pub fn fetch(report: &Path, alias: &str, parent: &Path) -> Result<()> {
+    destination(alias)?;
+    let job = verified(report)?;
+    let hashes = job.plugin_sha256.ok_or("missing plugin hashes")?;
+    let dir = tempfile::Builder::new()
+        .prefix("plugin-")
+        .tempdir_in(parent)?;
+    exchange(alias, |input, mut output| {
+        send(
+            &mut output,
+            &Fetch {
+                version: 5,
+                fetch: job.id,
+            },
+        )?;
+        drop(output);
+        bundle::import(input, &hashes, dir.path())
+    })?;
+    println!("{}", dir.keep().display());
+    Ok(())
 }
 
 fn serve(
@@ -112,6 +162,16 @@ fn serve(
             );
         }
         Request::Probe(_) => return Err("invalid check".into()),
+        Request::Fetch(request) => {
+            if request.version != 5 || profile.is_none() {
+                return Err("fetch unavailable".into());
+            }
+            stage::check(root, true)?;
+            let _guard = lock_worker(root)?;
+            lifecycle::latest_success(root, &request.fetch)?;
+            bundle::export(&root.join(request.fetch), &mut output)?;
+            return Ok(output.flush()?);
+        }
         Request::Sync(request) => request,
         Request::Cancel(cancel) => {
             if cancel.version != 3 || profile.is_none() {
@@ -134,13 +194,7 @@ fn serve(
     }
     stage::validate(&request.tree)?;
     stage::check(root, true)?;
-    let lock = std::fs::File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(root.join("worker.lock"))?;
-    lock.try_lock().map_err(|_| "worker busy")?;
-    let _guard = WorkerLock(lock);
+    let _guard = lock_worker(root)?;
     let store = root.join("snapshots");
     let current = stage::current(&store)?;
     let mut hashes = Vec::with_capacity(request.tree.len());
@@ -231,65 +285,22 @@ fn transfer(
     Ok(report)
 }
 
-fn validate_destination(alias: &str) -> Result<()> {
-    if let Some(addr) = alias.strip_prefix("quic://") {
-        addr.parse::<std::net::SocketAddr>()?;
-        return Ok(());
-    }
-    if alias.is_empty()
-        || alias.starts_with('-')
-        || !alias
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-    {
-        return Err("invalid SSH alias".into());
-    }
-    Ok(())
-}
-
-fn connect(alias: &str) -> Result<std::process::Child> {
-    Ok(Command::new("ssh")
-        .args([
-            "-T",
-            "-oBatchMode=yes",
-            "-oStrictHostKeyChecking=yes",
-            "-oClearAllForwardings=yes",
-            "-oForwardAgent=no",
-            "-oConnectTimeout=10",
-            "--",
-            alias,
-            "mbrc-runner-sync",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?)
+pub fn destination(alias: &str) -> Result<std::net::SocketAddr> {
+    Ok(alias
+        .strip_prefix("quic://")
+        .ok_or("expected quic://ip:port")?
+        .parse()?)
 }
 
 fn exchange<T>(
     alias: &str,
     request: impl FnOnce(Box<dyn Read>, Box<dyn Write>) -> Result<T>,
 ) -> Result<T> {
-    if let Some(addr) = alias.strip_prefix("quic://") {
-        return crate::quic::exchange(addr.parse()?, request);
-    }
-    let mut child = connect(alias)?;
-    let result = request(
-        Box::new(child.stdout.take().unwrap()),
-        Box::new(child.stdin.take().unwrap()),
-    );
-    if result.is_err() {
-        let _ = child.kill();
-    }
-    let status = child.wait()?;
-    let response = result?;
-    if !status.success() {
-        return Err(format!("SSH failed with {status}").into());
-    }
-    Ok(response)
+    crate::quic::exchange(destination(alias)?, "MBRC_QUIC_IDENTITY", request)
 }
 
 pub fn check(alias: &str) -> Result<()> {
-    validate_destination(alias)?;
+    destination(alias)?;
     let status: Status = exchange(alias, |mut input, mut output| {
         send(
             &mut output,
@@ -309,7 +320,7 @@ pub fn check(alias: &str) -> Result<()> {
 }
 
 pub fn cancel(alias: &str, id: &str) -> Result<()> {
-    validate_destination(alias)?;
+    destination(alias)?;
     lifecycle::validate_job(id)?;
     let response: Cancellation = exchange(alias, |mut input, mut output| {
         send(
@@ -330,7 +341,7 @@ pub fn cancel(alias: &str, id: &str) -> Result<()> {
 }
 
 pub fn sync(repo: &Path, alias: &str, to: &str, verify: bool) -> Result<()> {
-    validate_destination(alias)?;
+    destination(alias)?;
     let target = resolve(repo, to)?;
     let tree = files(repo, &target)?;
     stage::validate(&tree)?;

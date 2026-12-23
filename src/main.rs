@@ -1,3 +1,5 @@
+mod bundle;
+mod desktop;
 mod lifecycle;
 mod quic;
 mod stage;
@@ -10,7 +12,7 @@ use std::io;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-const USAGE: &str = "mbrc-runner pair <identity> client|server\nmbrc-runner check <destination>\nmbrc-runner plan <repository> [target] [--from <base>]\nmbrc-runner stage <repository> <store> [target] [--from <base>]\nmbrc-runner sync <repository> <destination> [target]\nmbrc-runner verify <repository> <destination> [target]\nmbrc-runner cancel <destination> <job-id>\nmbrc-runner worker <root> [--profile <absolute-path>]\nmbrc-runner quic-init <identity> server|client\nmbrc-runner quic-enroll <identity> <peer-certificate> <sha256>\nmbrc-runner quic-revoke <identity>\nmbrc-runner quic-broker <ip:port> <server-identity> <loopback:port> <client-identity>\nmbrc-runner quic-listen <ip:port> <identity> <root> [--profile <absolute-path>]\ndestination = SSH alias or quic://ip:port";
+const USAGE: &str = "mbrc-runner pair <identity> client|server\nmbrc-runner check <destination>\nmbrc-runner plan <repository> [target] [--from <base>]\nmbrc-runner stage <repository> <store> [target] [--from <base>]\nmbrc-runner sync <repository> <destination> [target]\nmbrc-runner verify <repository> <destination> [target]\nmbrc-runner fetch <report.json> <destination> <output-parent>\nmbrc-runner cancel <destination> <job-id>\nmbrc-runner worker <root> [--profile <absolute-path>]\nmbrc-runner quic-init <identity> server|client\nmbrc-runner quic-enroll <identity> <peer-certificate> <sha256>\nmbrc-runner quic-revoke <identity>\nmbrc-runner quic-broker <ip:port> <server-identity> <loopback:port> <client-identity>\nmbrc-runner quic-listen <ip:port> <identity> <root> [--profile <absolute-path>]\nmbrc-runner desktop <destination> status|start|stop|restart\nmbrc-runner desktop <destination> deploy <report.json> <bundle>\nmbrc-runner quic-desktop <ip:port> <identity> <portable-root>\ndestination = quic://ip:port";
 
 #[derive(Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -109,6 +111,12 @@ fn run() -> Result<(), String> {
     let [cmd, repo, rest @ ..] = args.as_slice() else {
         return Err(USAGE.into());
     };
+    if cmd == "desktop-worker" && rest.is_empty() {
+        return desktop::worker(Path::new(repo)).map_err(|e| e.to_string());
+    }
+    if cmd == "desktop" {
+        return desktop::client(repo.to_str().ok_or(USAGE)?, rest).map_err(|e| e.to_string());
+    }
     if cmd == "pair" {
         let [role] = rest else {
             return Err(USAGE.into());
@@ -126,6 +134,14 @@ fn run() -> Result<(), String> {
                 quic::enroll(dir, Path::new(peer), hash.to_str().ok_or(USAGE)?)
             }
             (Some("quic-revoke"), []) => quic::revoke(dir),
+            (Some("quic-desktop"), [identity, root]) => quic::desktop(
+                repo.to_str()
+                    .ok_or(USAGE)?
+                    .parse()
+                    .map_err(|_| "invalid listen address")?,
+                Path::new(identity),
+                Path::new(root),
+            ),
             (Some("quic-broker"), [identity, address, client]) => quic::broker(
                 repo.to_str()
                     .ok_or(USAGE)?
@@ -159,10 +175,21 @@ fn run() -> Result<(), String> {
         }
         .map_err(|e| e.to_string());
     }
+    if cmd == "fetch" {
+        let [alias, parent] = rest else {
+            return Err(USAGE.into());
+        };
+        return transport::fetch(
+            Path::new(repo),
+            alias.to_str().ok_or("invalid destination")?,
+            Path::new(parent),
+        )
+        .map_err(|e| e.to_string());
+    }
     if cmd == "cancel" {
         let [id] = rest else { return Err(USAGE.into()) };
         return transport::cancel(
-            repo.to_str().ok_or("invalid alias")?,
+            repo.to_str().ok_or("invalid destination")?,
             id.to_str().ok_or("invalid job ID")?,
         )
         .map_err(|e| e.to_string());
@@ -183,7 +210,7 @@ fn run() -> Result<(), String> {
         };
         return transport::sync(
             Path::new(repo),
-            host.to_str().ok_or("invalid alias")?,
+            host.to_str().ok_or("invalid destination")?,
             to,
             cmd == "verify",
         )

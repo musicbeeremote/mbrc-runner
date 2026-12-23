@@ -22,21 +22,10 @@ If the shell cannot find the client, add `$HOME/.cargo/bin` to PATH. Inspect
 the plan before sending source. Commit any changes you want included. Keep
 identity files and machine settings outside both repositories.
 
-## Choose a connection
+## Use QUIC
 
-If the operator has already configured an SSH alias, use it as the destination.
-The [worker guide](worker.md) describes the restricted SSH key and profile.
-For a dedicated QUIC worker, follow the enrollment steps below. Both ends
-need the same runner revision. QUIC uses UDP directly and needs no SSH
-session for sync, verification or cancellation.
-
-```sh
-destination=build-vm
-mbrc-runner sync . "$destination"
-mbrc-runner verify . "$destination" HEAD
-```
-
-For QUIC, replace the destination assignment with the one in the next section.
+Both ends need the same runner revision. Complete pairing before running
+sync and verification. Use the destination and identity from the next section.
 In a second terminal, set the same destination and identity and run
 `mbrc-runner cancel "$destination" job-Ab12Cd` with the ID from the log.
 JSON goes to stdout and logs to stderr. Check the exit status and
@@ -138,7 +127,7 @@ specific interface address. Run as the worker account. Complete [pairing](#pair-
 ```
 
 Omit `--profile` for a sync-only worker. The listener runs in the foreground.
-Starting a normal SSH worker never opens a UDP socket. Test with loopback
+Test with loopback
 first. For a live VM, restrict inbound UDP to the specific executable, VM
 address, port and Linux host. Have an administrator review the rule before
 enabling access. Keep the listener unprivileged.
@@ -238,5 +227,93 @@ Remove-NetFirewallRule -Name $name
 ```
 
 Revocation, deleting an identity, and removing stored builds are separate
-operator actions. Keep the legacy workflow available for uncommitted changes,
-deployment and interactive MusicBee operations until replacements are ready.
+operator actions.
+
+## Guided Windows setup
+
+Install the matching Windows release. Select **Open guided QUIC setup**
+on the NSIS finish page or open 64-bit administrator PowerShell and run
+
+```powershell
+$install = Join-Path $env:ProgramFiles 'MusicBee Remote Runner'
+& "$install\scripts\setup.ps1"
+```
+
+- **initialize** creates or selects three limited local accounts. Save the
+  passwords in your vault. Review the [permissions](isolation.md) before
+  confirming. Skip initialization on an existing isolated installation.
+- Prepare the [toolchain](worker.md#enable-verification) as the builder.
+  Grant both worker accounts batch logon rights. Keep the desktop account
+  separate and use a disposable portable MusicBee installation.
+- **workers** pairs the broker, registers the two startup tasks and offers a
+  firewall rule restricted to the Linux client on the private VM network.
+  Existing tasks are preserved. Inspect incomplete registrations before retrying.
+- **desktop** offers a separate rule for UDP 44335. Use this option alone
+  when adding desktop control to a working isolated installation.
+- Run `& "$install\scripts\setup.ps1" -Doctor` to inspect installed tools,
+  identities, startup tasks, listeners and firewall scopes.
+
+Before upgrading, finish active jobs, close the companion and stop both worker
+tasks. Restart the builder and broker after installation. Keep your paired
+identities outside the installation. To remove desktop access, close the
+companion, revoke its peer and remove only the MBRC-Runner-Desktop rule.
+
+### Pair the interactive desktop
+
+Sign into the limited test desktop. In ordinary PowerShell set `$portable` to
+the absolute portable folder and `$ip` to the VM IPv4 address. Run
+
+```powershell
+$install = Join-Path $env:ProgramFiles 'MusicBee Remote Runner'
+& "$install\scripts\start-desktop.ps1" -PortableRoot $portable -Address $ip
+```
+
+An optional `-Share` takes a direct UNC share. Supply a read-only NAS account
+when prompted. The default drive is Z. Use `-Drive M` to change it. The
+mapping is temporary. Keep the companion open for the duration of a test.
+For destructive tests use only a disposable local library without a share.
+
+On Linux use a fresh identity, compare both fingerprints as above and
+keep the desktop private key away from build automation. Pair only once.
+
+```sh
+export MBRC_DESKTOP_IDENTITY="$HOME/.config/mbrc-runner/desktop"
+desktop="quic://$worker_ip:44335"
+mbrc-runner pair "$MBRC_DESKTOP_IDENTITY" client
+mbrc-runner desktop "$desktop" status
+mbrc-runner desktop "$desktop" start
+mbrc-runner desktop "$desktop" restart
+mbrc-runner desktop "$desktop" stop
+```
+
+### Deploy a reviewed plugin
+
+The paired desktop operator can run code as the desktop user. Treat the
+desktop identity as a deployment credential. A report binds the files to
+the operator's selected build. It does not prove a trusted build origin.
+Review the commit and the report before the separate deploy command.
+
+```sh
+mbrc-runner verify "$repo" "$destination" "$commit" > verification.json &&
+  bundle=$(mbrc-runner fetch verification.json "$destination" .)
+```
+
+```sh
+mbrc-runner desktop "$desktop" deploy verification.json "$bundle"
+```
+
+The companion accepts only the five named actions. It checks all three
+digests before stopping MusicBee, installs the files, starts MusicBee and
+checks the local API. Save the printed backup path and digest. A failed
+startup triggers a restoration attempt. If MusicBee cannot exit gracefully,
+close it manually and use the [recovery instructions](isolation.md#update-an-existing-portable-test-plugin-unreleased).
+After a disconnect, inspect status and backups before retrying.
+
+### Retire legacy access
+
+After confirming a reboot, verification, desktop control and deployment,
+remove only the dedicated runner public key from the Windows authorized
+keys file. Keep unrelated entries. Confirm the old key fails and check
+both QUIC endpoints again before archiving the legacy helper and client
+scripts. Remove obsolete shortcuts and any saved launcher credentials.
+The runner no longer accepts aliases or starts SSH.

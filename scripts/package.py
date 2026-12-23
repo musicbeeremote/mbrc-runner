@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = ["LICENSE", "README.md", "docs/setup.md", "docs/worker.md", "docs/roadmap.md", "docs/release.md", "docs/isolation.md"]
-WINDOWS = ["profiles/plugin.ps1", "scripts/install-worker.ps1", "scripts/register-quic.ps1", "scripts/initialize-roles.ps1", "scripts/new-test-tracks.ps1"]
+WINDOWS = ["profiles/plugin.ps1", "scripts/setup.ps1", "scripts/start-desktop.ps1", "scripts/desktop-action.ps1", "scripts/register-quic.ps1", "scripts/initialize-roles.ps1", "scripts/new-test-tracks.ps1", "scripts/install-plugin.ps1"]
 
 
 def version_for(tag):
