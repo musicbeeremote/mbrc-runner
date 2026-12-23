@@ -18,8 +18,11 @@ if ((Get-FileHash "$root\THIRD-PARTY-NOTICES.txt").Hash -ne (Get-FileHash $notic
 if ((Get-FileHash "$root\mbrc-runner.exe").Hash -ne $hash) { throw 'Installed binary mismatch' }
 if ((& "$root\mbrc-runner.exe" --version) -ne $version) { throw 'Version mismatch' }
 if ((Get-ItemProperty $registry).DisplayVersion -ne $version.Split(' ')[1]) { throw 'Registry mismatch' }
-foreach ($path in 'profiles\plugin.ps1', 'scripts\install-worker.ps1', 'scripts\register-quic.ps1', 'docs\setup.md') {
+foreach ($path in 'profiles\plugin.ps1', 'scripts\install-worker.ps1', 'scripts\register-quic.ps1', 'scripts\initialize-roles.ps1', 'scripts\new-test-tracks.ps1', 'docs\isolation.md', 'docs\setup.md') {
     if ((Get-FileHash "$root\$path").Hash -ne (Get-FileHash $path).Hash) { throw "File mismatch $path" }
+}
+if ($env:GITHUB_ACTIONS -eq 'true' -and $env:MBRC_TEST_ROLES -eq 'github-hosted') {
+    & "$PSScriptRoot\test-roles.ps1" -Install $root
 }
 Set-Content "$root\profiles\tools.txt" 'synthetic'
 $process = Start-Process "$root\uninstall.exe" -ArgumentList '/S' -Wait -PassThru

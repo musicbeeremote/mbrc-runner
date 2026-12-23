@@ -1,8 +1,10 @@
 param(
     [Parameter(Mandatory)][string]$Runner,
     [Parameter(Mandatory)][string]$Identity,
-    [Parameter(Mandatory)][string]$Store,
-    [Parameter(Mandatory)][string]$BuildProfile,
+    [string]$Store,
+    [string]$BuildProfile,
+    [ValidateSet('Standalone', 'Broker', 'Builder')][string]$Role = 'Standalone',
+    [string]$BrokerClient,
     [Parameter(Mandatory)][string]$Account,
     [Parameter(Mandatory)][string]$Address,
     [PSCredential]$Credential,
@@ -10,12 +12,23 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$name = 'MBRC-Runner-QUIC'
+$name = if ($Role -eq 'Standalone') { 'MBRC-Runner-QUIC' } else { "MBRC-Runner-$Role" }
+$loopback = '127.0.0.1:44334'
+if ($Role -eq 'Builder' -and $Address -ne $loopback) { throw 'Builder requires loopback port 44334' }
+if ($Role -eq 'Broker') {
+    if ($Store -or $BuildProfile -or !$BrokerClient) { throw 'Broker requires a client identity and cannot run a build profile' }
+    $paths = $Runner, $Identity, $BrokerClient
+    $arguments = 'quic-broker "{0}" "{1}" "{2}" "{3}"' -f $Address, $Identity, $loopback, $BrokerClient
+} else {
+    if (!$Store -or !$BuildProfile -or $BrokerClient) { throw 'Expected store and build profile' }
+    $paths = $Runner, $Identity, $Store, $BuildProfile
+    $arguments = 'quic-listen "{0}" "{1}" "{2}" --profile "{3}"' -f $Address, $Identity, $Store, $BuildProfile
+}
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 $admin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 Write-Host "Elevated administrator = $admin"
 if ($Apply -and -not $admin) { throw 'Open PowerShell with Run as administrator and retry' }
-foreach ($path in $Runner, $Identity, $Store, $BuildProfile) {
+foreach ($path in $paths) {
     if (-not [IO.Path]::IsPathRooted($path) -or -not (Test-Path -LiteralPath $path)) { throw "Missing path $path" }
 }
 $sid = ([Security.Principal.NTAccount]::new($Account)).Translate([Security.Principal.SecurityIdentifier]).Value
@@ -36,7 +49,7 @@ $definition.Triggers.Create(8) | Out-Null
 $action = $definition.Actions.Create(0)
 $action.Path = $Runner
 $action.WorkingDirectory = Split-Path $Runner
-$action.Arguments = 'quic-listen "{0}" "{1}" "{2}" --profile "{3}"' -f $Address, $Identity, $Store, $BuildProfile
+$action.Arguments = $arguments
 Write-Host "Startup task $name for $Account"
 Write-Host "$Runner $($action.Arguments)"
 if (-not $Apply) { return }

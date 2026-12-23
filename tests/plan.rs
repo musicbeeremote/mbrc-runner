@@ -357,6 +357,15 @@ fn enroll(root: &Path, peer: &Path, hash: &str) -> bool {
 
 #[test]
 fn quic_requires_mutual_enrollment_and_honors_revocation() {
+    exercise_quic(false);
+}
+
+#[test]
+fn broker_requires_distinct_pairs_and_forwards_worker_operations() {
+    exercise_quic(true);
+}
+
+fn exercise_quic(brokered: bool) {
     #[cfg(unix)]
     use std::io::{BufRead, BufReader};
     #[cfg(unix)]
@@ -378,7 +387,11 @@ fn quic_requires_mutual_enrollment_and_honors_revocation() {
     let mut start = Command::new(runner);
     start
         .args(["quic-listen", "127.0.0.1:0"])
-        .arg(&server)
+        .arg(if brokered {
+            dir.path().join("builder")
+        } else {
+            server.clone()
+        })
         .arg(store.path());
     #[cfg(unix)]
     {
@@ -388,7 +401,49 @@ fn quic_requires_mutual_enrollment_and_honors_revocation() {
         fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
         start.arg("--profile").arg(script);
     }
-    let (_listener, addr) = listen(&mut start);
+    let mut broker = None;
+    if brokered {
+        let local = dir.path().join("local");
+        let builder = dir.path().join("builder");
+        let local_hash = identity(&local, "client");
+        let builder_hash = identity(&builder, "server");
+        assert!(enroll(&local, &builder, &builder_hash));
+        assert!(enroll(&builder, &local, &local_hash));
+    }
+    let (_listener, mut addr) = listen(&mut start);
+    if brokered {
+        let local = dir.path().join("local");
+        let backend = addr.strip_prefix("quic://").unwrap();
+        let launch = |target: &str, id: &Path| {
+            let mut cmd = Command::new(runner);
+            cmd.args(["quic-broker", "127.0.0.1:0"])
+                .arg(&server)
+                .arg(target)
+                .arg(id);
+            cmd
+        };
+        assert!(
+            !launch("192.0.2.1:44334", &local)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(!launch(backend, &client).output().unwrap().status.success());
+        let (process, broker_addr) = listen(&mut launch(backend, &local));
+        broker = Some(process);
+        assert!(
+            !Command::new(runner)
+                .env("MBRC_QUIC_IDENTITY", &client)
+                .args(["check", &addr])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        addr = broker_addr;
+    }
+    let _broker = broker;
     let sync = |dir: &Path, to: &str| {
         Command::new(runner)
             .env("MBRC_QUIC_IDENTITY", dir)

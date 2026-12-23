@@ -13,7 +13,7 @@ use std::{
     env, fs,
     io::{self, Read, Write},
     net::SocketAddr,
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
     time::Duration,
@@ -228,13 +228,7 @@ fn runtime() -> Result<Runtime> {
         .build()?)
 }
 
-pub fn exchange<T>(
-    addr: SocketAddr,
-    operation: impl FnOnce(Box<dyn Read>, Box<dyn Write>) -> Result<T>,
-) -> Result<T> {
-    let dir = env::var_os("MBRC_QUIC_IDENTITY")
-        .ok_or("set MBRC_QUIC_IDENTITY to the client identity directory")?;
-    let dir = Path::new(&dir);
+fn client_endpoint(addr: SocketAddr, dir: &Path) -> Result<Endpoint> {
     let id = Identity::load(dir)?;
     let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
@@ -245,8 +239,6 @@ pub fn exchange<T>(
     tls.alpn_protocols = vec![ALPN.into()];
     let mut client = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
     client.transport_config(config(false));
-    let rt = runtime()?;
-    let _guard = rt.enter();
     let mut endpoint = Endpoint::client(
         if addr.is_ipv4() {
             "0.0.0.0:0"
@@ -256,8 +248,26 @@ pub fn exchange<T>(
         .parse()?,
     )?;
     endpoint.set_default_client_config(client);
-    let conn = rt.block_on(timeout(HANDSHAKE, endpoint.connect(addr, NAME)?))??;
+    Ok(endpoint)
+}
+
+async fn connect(endpoint: &Endpoint, addr: SocketAddr, dir: &Path) -> Result<Connection> {
+    let conn = timeout(HANDSHAKE, endpoint.connect(addr, NAME)?).await??;
     authenticate(&conn, dir)?;
+    Ok(conn)
+}
+
+pub fn exchange<T>(
+    addr: SocketAddr,
+    operation: impl FnOnce(Box<dyn Read>, Box<dyn Write>) -> Result<T>,
+) -> Result<T> {
+    let dir = env::var_os("MBRC_QUIC_IDENTITY")
+        .ok_or("set MBRC_QUIC_IDENTITY to the client identity directory")?;
+    let dir = Path::new(&dir);
+    let rt = runtime()?;
+    let _guard = rt.enter();
+    let endpoint = client_endpoint(addr, dir)?;
+    let conn = rt.block_on(connect(&endpoint, addr, dir))?;
     let (tx, rx) = rt.block_on(conn.open_bi())?;
     let logging = conn.clone();
     let logs = rt.spawn(async move {
@@ -279,16 +289,66 @@ pub fn exchange<T>(
     Ok(response)
 }
 
-async fn session(
-    incoming: quinn::Incoming,
-    dir: &Path,
-    worker: &std::process::Command,
+enum Backend {
+    Worker(std::process::Command),
+    Broker {
+        address: SocketAddr,
+        identity: PathBuf,
+    },
+}
+
+async fn relay(
+    address: SocketAddr,
+    identity: &Path,
+    input: &mut quinn::RecvStream,
+    output: &mut quinn::SendStream,
+    logs: &mut quinn::SendStream,
 ) -> Result<()> {
+    let endpoint = client_endpoint(address, identity)?;
+    let builder = connect(&endpoint, address, identity).await?;
+    let (mut requests, mut replies) = builder.open_bi().await?;
+    let upload = async {
+        tokio::io::copy(input, &mut requests).await?;
+        requests.finish()?;
+        Ok::<_, io::Error>(())
+    };
+    let diagnostics = async {
+        let mut stream = builder.accept_uni().await?;
+        tokio::io::copy(&mut stream, logs).await
+    };
+    tokio::try_join!(upload, tokio::io::copy(&mut replies, output), diagnostics)?;
+    Ok(())
+}
+
+async fn session(incoming: quinn::Incoming, dir: &Path, backend: &Backend) -> Result<()> {
     let conn = timeout(HANDSHAKE, incoming).await??;
     authenticate(&conn, dir)?;
     let (mut output, mut input) = timeout(HANDSHAKE, conn.accept_bi()).await??;
     authenticate(&conn, dir)?;
     let mut logs = conn.open_uni().await?;
+    match backend {
+        Backend::Broker { address, identity } => {
+            relay(*address, identity, &mut input, &mut output, &mut logs).await?;
+        }
+        Backend::Worker(worker) => {
+            spawn_worker(worker, input, &mut output, &mut logs).await?;
+        }
+    }
+    logs.finish()?;
+    output.finish()?;
+    let _ = timeout(HANDSHAKE, async {
+        tokio::join!(output.stopped(), logs.stopped())
+    })
+    .await;
+    Ok(())
+}
+
+async fn spawn_worker(
+    worker: &std::process::Command,
+    mut input: quinn::RecvStream,
+    output: &mut quinn::SendStream,
+    logs: &mut quinn::SendStream,
+) -> Result<()> {
     let mut child = tokio::process::Command::new(worker.get_program())
         .args(worker.get_args())
         .stdin(Stdio::piped())
@@ -310,29 +370,57 @@ async fn session(
     };
     let (_, _, _, status) = tokio::try_join!(
         upload,
-        tokio::io::copy(&mut stdout, &mut output),
-        tokio::io::copy(&mut stderr, &mut logs),
+        tokio::io::copy(&mut stdout, output),
+        tokio::io::copy(&mut stderr, logs),
         child.wait()
     )?;
-    logs.finish()?;
-    output.finish()?;
-    let _ = timeout(HANDSHAKE, async {
-        tokio::join!(output.stopped(), logs.stopped())
-    })
-    .await;
     if !status.success() {
         return Err("worker request failed".into());
     }
     Ok(())
 }
 
-pub fn listen(addr: SocketAddr, dir: &Path, root: &Path, profile: Option<&Path>) -> Result<()> {
-    if addr.ip().is_unspecified() || addr.ip().is_multicast() {
-        return Err("bind to a specific unicast address".into());
+pub fn broker(addr: SocketAddr, dir: &Path, address: SocketAddr, identity: &Path) -> Result<()> {
+    if !address.ip().is_loopback() || address.port() == 0 || address == addr {
+        return Err("builder must be a distinct loopback endpoint".into());
     }
+    let external = Identity::load(dir)?;
+    let internal = Identity::load(identity)?;
+    if external.certs == internal.certs
+        || external.peer == internal.peer
+        || external.certs[0] == internal.peer
+        || external.peer == internal.certs[0]
+    {
+        return Err("broker requires independent identity pairs".into());
+    }
+    validate_role(&internal.certs[0], false)?;
+    validate_role(&internal.peer, true)?;
+    serve(
+        addr,
+        dir,
+        Backend::Broker {
+            address,
+            identity: identity.to_owned(),
+        },
+    )
+}
+
+pub fn listen(addr: SocketAddr, dir: &Path, root: &Path, profile: Option<&Path>) -> Result<()> {
     stage::check(root, true)?;
     if dir.canonicalize()?.starts_with(root.canonicalize()?) {
         return Err("keep identity outside worker root".into());
+    }
+    let mut worker = std::process::Command::new(env::current_exe()?);
+    worker.arg("worker").arg(root);
+    if let Some(profile) = profile {
+        worker.arg("--profile").arg(profile);
+    }
+    serve(addr, dir, Backend::Worker(worker))
+}
+
+fn serve(addr: SocketAddr, dir: &Path, backend: Backend) -> Result<()> {
+    if addr.ip().is_unspecified() || addr.ip().is_multicast() {
+        return Err("bind to a specific unicast address".into());
     }
     let id = Identity::load(dir)?;
     let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
@@ -349,12 +437,8 @@ pub fn listen(addr: SocketAddr, dir: &Path, root: &Path, profile: Option<&Path>)
     tls.alpn_protocols = vec![ALPN.into()];
     let mut server = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls)?));
     server.transport_config(config(true));
-    let mut worker = std::process::Command::new(env::current_exe()?);
-    worker.arg("worker").arg(root);
-    if let Some(profile) = profile {
-        worker.arg("--profile").arg(profile);
-    }
-    let worker = Arc::new(worker);
+    let backend = Arc::new(backend);
+
     let dir = Arc::new(dir.to_owned());
     let slots = Arc::new(tokio::sync::Semaphore::new(8));
     runtime()?.block_on(async {
@@ -366,10 +450,10 @@ pub fn listen(addr: SocketAddr, dir: &Path, root: &Path, profile: Option<&Path>)
                 continue;
             };
             let dir = dir.clone();
-            let worker = worker.clone();
+            let backend = backend.clone();
             tokio::spawn(async move {
                 let _permit = permit;
-                if let Err(e) = session(incoming, &dir, &worker).await {
+                if let Err(e) = session(incoming, &dir, &backend).await {
                     eprintln!("QUIC request: {e}")
                 }
             });
