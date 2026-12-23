@@ -174,6 +174,9 @@ fn execute(root: &Path, mut input: impl Read) -> Result<String> {
     if !output.status.success() {
         return Err(format!("{}{}", stdout, String::from_utf8_lossy(&output.stderr)).into());
     }
+    if matches!(request, Request::Metrics {}) {
+        return crate::monitor::probe(stdout.trim());
+    }
     Ok(stdout.trim().into())
 }
 

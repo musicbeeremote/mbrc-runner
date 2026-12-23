@@ -128,7 +128,7 @@ As the test desktop account set `$portable` to the local portable folder
 containing MusicBee.exe. Generate a fresh batch for each test run.
 
 ```powershell
-& "$install\scripts\new-test-tracks.ps1" -PortableRoot $portable
+& "$install\mbrc-runner.exe" test-tracks $portable
 ```
 
 Import the printed batch under `TestData` into the disposable database.

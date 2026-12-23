@@ -134,9 +134,87 @@ pub fn run(destination: &str, args: &[OsString]) -> Result<()> {
     Ok(())
 }
 
+async fn response(stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin) -> Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = stream;
+    stream.write_all(b"GET /api/v6/capabilities HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nConnection: close\r\n\r\n").await?;
+    let mut header = [0u8; 8192];
+    let mut used = 0;
+    loop {
+        let read = stream.read(&mut header[used..]).await?;
+        if read == 0 {
+            return Err("incomplete or oversized response".into());
+        }
+        used += read;
+        let bytes = &header[..used];
+        if bytes.windows(4).any(|s| s == b"\r\n\r\n") {
+            if bytes.starts_with(b"HTTP/1.1 200 ") || bytes.starts_with(b"HTTP/1.0 200 ") {
+                return Ok(());
+            }
+            return Err("unhealthy capabilities response".into());
+        }
+    }
+}
+
+pub fn probe(raw: &str) -> Result<String> {
+    let mut data: serde_json::Value = serde_json::from_str(raw)?;
+    let owned = data.as_object_mut().and_then(|o| o.remove("api_owned"));
+    let mut sample: Sample = serde_json::from_value(data)?;
+    if let Sample::Running { api_ms, .. } = &mut sample {
+        *api_ms = None;
+        if owned == Some(json!(true)) {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let start = Instant::now();
+            let ok = runtime.block_on(async {
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    let stream =
+                        tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, 3000))
+                            .await?;
+                    response(stream).await
+                })
+                .await
+            });
+            if matches!(ok, Ok(Ok(()))) {
+                *api_ms = Some(start.elapsed().as_millis() as u64);
+            }
+        }
+    }
+    Ok(serde_json::to_string(&sample)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn bounded_capabilities_probe() {
+        use tokio::io::AsyncWriteExt;
+        for (raw, healthy) in [
+            ("HTTP/1.1 200 OK\r\n\r\n", true),
+            ("HTTP/1.1 302 Found\r\n\r\n", false),
+            ("HTTP/1.1 2000 Bad\r\n\r\n", false),
+            ("HTTP/1.1 200 OK\r\n", false),
+        ] {
+            let (stream, mut peer) = tokio::io::duplex(512);
+            peer.write_all(raw.as_bytes()).await.unwrap();
+            peer.shutdown().await.unwrap();
+            assert_eq!(response(stream).await.is_ok(), healthy);
+        }
+        let (stream, _peer) = tokio::io::duplex(512);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), response(stream))
+                .await
+                .is_err()
+        );
+    }
+    #[test]
+    fn stopped_requires_no_probe() {
+        assert_eq!(
+            probe(r#"{"state":"stopped"}"#).unwrap(),
+            r#"{"state":"stopped"}"#
+        );
+    }
     #[test]
     fn bounds_monitoring() {
         assert_eq!(schedule(&[]).unwrap().0, 1);

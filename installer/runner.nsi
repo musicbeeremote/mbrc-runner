@@ -1,6 +1,7 @@
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "Sections.nsh"
 
 !define NAME "MusicBee Remote Runner"
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\mbrc-runner"
@@ -26,6 +27,11 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
 !define MUI_FINISHPAGE_RUN_TEXT "Open guided QUIC setup"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchSetup
+!define MUI_FINISHPAGE_SHOWREADME
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Open Desktop settings"
+!define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION LaunchDesktop
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishOptions
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -43,8 +49,23 @@ Function .onInit
   SetRegView 64
 FunctionEnd
 
+!macro CheckIdle File
+  IfFileExists "$INSTDIR\${File}" 0 idle_${File}
+  retry_${File}:
+  System::Call 'kernel32::CreateFileW(w "$INSTDIR\${File}", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r0'
+  ${If} $0 == -1
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${File} is in use or cannot be updated. Exit MBRC Desktop and close the old desktop listener. Wait for builds to finish, then stop the MBRC-Runner-Broker and MBRC-Runner-Builder tasks. Restart them after setup." /SD IDCANCEL IDRETRY retry_${File}
+    SetErrorLevel 32
+    Abort
+  ${EndIf}
+  System::Call 'kernel32::CloseHandle(p r0)'
+  idle_${File}:
+!macroend
+
 Section "Runner"
   SectionIn RO
+  !insertmacro CheckIdle "mbrc-runner.exe"
+  !insertmacro CheckIdle "mbrc-tray.exe"
   SetOutPath "$INSTDIR"
   SetOverwrite on
   File "${SOURCE}\mbrc-runner.exe"
@@ -58,7 +79,7 @@ Section "Runner"
   File "${SOURCE}\scripts\start-desktop.ps1"
   File "${SOURCE}\scripts\desktop-action.ps1"
   File "${SOURCE}\scripts\register-quic.ps1"
-  File "${SOURCE}\scripts\new-test-tracks.ps1"
+  Delete "$INSTDIR\scripts\new-test-tracks.ps1"
   File "${SOURCE}\scripts\install-plugin.ps1"
   File "${SOURCE}\scripts\initialize-roles.ps1"
   SetOutPath "$INSTDIR\docs"
@@ -92,7 +113,22 @@ Section "Desktop tray" Tray
   CreateShortcut "$SMPROGRAMS\MBRC Desktop\Remove my desktop settings.lnk" "$INSTDIR\mbrc-tray.exe" "--remove"
 SectionEnd
 
+Function FinishOptions
+  ${IfNot} ${SectionIsSelected} ${Tray}
+    ShowWindow $mui.FinishPage.ShowReadme ${SW_HIDE}
+  ${EndIf}
+FunctionEnd
+
+Function LaunchDesktop
+  ${If} ${SectionIsSelected} ${Tray}
+    SetShellVarContext all
+    Exec '"$WINDIR\explorer.exe" "$SMPROGRAMS\MBRC Desktop\Desktop settings.lnk"'
+  ${EndIf}
+FunctionEnd
+
 Section "Uninstall"
+  !insertmacro CheckIdle "mbrc-runner.exe"
+  !insertmacro CheckIdle "mbrc-tray.exe"
   SetShellVarContext all
   IfFileExists "$INSTDIR\mbrc-tray.exe" 0 trayRemoved
   ClearErrors

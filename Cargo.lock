@@ -400,6 +400,7 @@ version = "0.4.0"
 dependencies = [
  "base64",
  "command-group",
+ "mbrc-win32",
  "quinn",
  "rcgen",
  "rustls",
@@ -421,6 +422,13 @@ dependencies = [
  "serde_json",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "mbrc-win32"
+version = "0.4.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
