@@ -259,12 +259,9 @@ async fn connect(endpoint: &Endpoint, addr: SocketAddr, dir: &Path) -> Result<Co
 
 pub fn exchange<T>(
     addr: SocketAddr,
-    variable: &str,
+    dir: &Path,
     operation: impl FnOnce(Box<dyn Read>, Box<dyn Write>) -> Result<T>,
 ) -> Result<T> {
-    let dir = env::var_os(variable)
-        .ok_or_else(|| format!("set {variable} to the client identity directory"))?;
-    let dir = Path::new(&dir);
     let rt = runtime()?;
     let _guard = rt.enter();
     let endpoint = client_endpoint(addr, dir)?;
@@ -350,7 +347,10 @@ async fn spawn_worker(
     output: &mut quinn::SendStream,
     logs: &mut quinn::SendStream,
 ) -> Result<()> {
-    let mut child = tokio::process::Command::new(worker.get_program())
+    let mut command = tokio::process::Command::new(worker.get_program());
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    let mut child = command
         .args(worker.get_args())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

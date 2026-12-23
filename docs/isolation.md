@@ -181,3 +181,23 @@ after closing MusicBee use the saved values.
 
 The installer leaves backups under the portable root. Retain the last
 working backup until startup and the plugin API have been checked.
+
+## Tray trust boundary
+
+The login launcher uses a local Windows account and passes only validated
+settings to a second instance of the installed tray executable. Its Windows
+password stays out of command lines and settings files. The launcher can
+store a generic credential for the interactive user, with local-machine
+persistence. The limited account owns the QUIC identity and the music
+library mapping. No deployment key is copied into the launcher profile.
+
+Keep the installation administrator-owned. Account separation here protects
+the build store and avoids running the player as the regular user. Sharing a
+Windows desktop is not a sandbox for hostile code. Continue reviewing each
+deployment. Store only a dedicated low-privilege credential and use a separate
+VM for untrusted binaries.
+
+The native Windows bindings are confined to the tray package. The portable
+runner retains its unsafe-code ban. Local controls use the same fixed
+desktop-worker messages and exclusive lock as QUIC. The tray launches no
+user-supplied program or script.

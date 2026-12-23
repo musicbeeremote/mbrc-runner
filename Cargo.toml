@@ -1,6 +1,6 @@
 [package]
 name = "mbrc-runner"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/musicbeeremote/mbrc-runner"
@@ -23,3 +23,8 @@ tokio-util = { version = "0.7", features = ["io-util"] }
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[workspace]
+members = ["tray"]
+default-members = ["."]
+resolver = "3"

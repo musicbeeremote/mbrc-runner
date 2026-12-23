@@ -39,13 +39,13 @@ impl Request {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Reply {
+pub struct Reply {
     ok: bool,
     message: String,
 }
 
-pub fn client(destination: &str, args: &[OsString]) -> Result<()> {
-    let addr = transport::destination(destination)?;
+fn perform(destination: &str, args: &[OsString]) -> Result<Reply> {
+    let endpoint = crate::client::Role::Desktop.resolve(destination)?;
     let (request, bundle) = match args {
         [op] if op == "status" => (Request::Status {}, None),
         [op] if op == "start" => (Request::Start {}, None),
@@ -62,18 +62,30 @@ pub fn client(destination: &str, args: &[OsString]) -> Result<()> {
         }
         _ => return Err("invalid desktop action".into()),
     };
-    let reply: Reply = quic::exchange(addr, "MBRC_DESKTOP_IDENTITY", |mut input, mut output| {
-        send(&mut output, &request)?;
-        if let Some(dir) = bundle {
-            bundle::write_files(dir, &mut output)?;
-        }
-        drop(output);
-        receive(&mut input)
-    })?;
+    let reply: Reply = quic::exchange(
+        endpoint.addr,
+        &endpoint.identity,
+        |mut input, mut output| {
+            send(&mut output, &request)?;
+            if let Some(dir) = bundle {
+                bundle::write_files(dir, &mut output)?;
+            }
+            drop(output);
+            receive(&mut input)
+        },
+    )?;
     if !reply.ok {
         return Err(reply.message.into());
     }
-    println!("{}", serde_json::to_string(&reply)?);
+    Ok(reply)
+}
+
+pub fn status(destination: &str) -> Result<Reply> {
+    perform(destination, &["status".into()])
+}
+
+pub fn client(destination: &str, args: &[OsString]) -> Result<()> {
+    println!("{}", serde_json::to_string(&perform(destination, args)?)?);
     Ok(())
 }
 
@@ -143,6 +155,11 @@ fn execute(root: &Path, mut input: impl Read) -> Result<String> {
             .arg(staging.path())
             .arg("-ReportSha256")
             .arg(pin);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
     }
     let output = command.stdin(Stdio::null()).output()?;
     let stdout = String::from_utf8_lossy(&output.stdout);

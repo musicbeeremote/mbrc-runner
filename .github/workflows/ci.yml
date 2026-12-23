@@ -53,6 +53,9 @@ jobs:
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked
+      - name: Build native tray
+        if: runner.os == 'Windows'
+        run: cargo build --release --locked -p mbrc-tray
       - name: Install NSIS if missing
         if: runner.os == 'Windows'
         shell: pwsh
@@ -73,6 +76,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y minisign
           bash scripts/test-signing.sh
+          bash scripts/test-install-linux.sh
       - name: Smoke test Linux archive
         if: runner.os == 'Linux'
         run: |

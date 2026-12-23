@@ -507,6 +507,44 @@ fn exercise_quic(brokered: bool) {
     let status: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(status["worker"], env!("CARGO_PKG_VERSION"));
     assert_eq!(status["verification_enabled"], cfg!(unix));
+    let home = tempdir().unwrap();
+    let config = home.path().join(".config/mbrc-runner");
+    let saved = config.join("client");
+    fs::create_dir_all(&saved).unwrap();
+    for file in ["identity.der", "identity.key", "peer.der"] {
+        fs::copy(client.join(file), saved.join(file)).unwrap();
+    }
+    let settings = format!(
+        "export MBRC_QUIC_IDENTITY=\"$HOME/.config/mbrc-runner/client\"\nexport MBRC_DESTINATION=\"{addr}\"\n"
+    );
+    fs::write(config.join("quic.env"), &settings).unwrap();
+    let diagnose = || {
+        Command::new(runner)
+            .env("HOME", home.path())
+            .env_remove("MBRC_QUIC_IDENTITY")
+            .arg("doctor")
+            .output()
+            .unwrap()
+    };
+    let diagnosis = diagnose();
+    assert!(
+        diagnosis.status.success(),
+        "{}",
+        String::from_utf8_lossy(&diagnosis.stderr)
+    );
+    let report: Value = serde_json::from_slice(&diagnosis.stdout).unwrap();
+    assert_eq!(report["build"], status);
+    assert!(report["desktop"].is_null());
+    fs::write(config.join("desktop.env"), "invalid").unwrap();
+    let invalid = diagnose();
+    assert!(!invalid.status.success());
+    let report: Value = serde_json::from_slice(&invalid.stdout).unwrap();
+    assert_eq!(report["build"], status);
+    assert!(report["desktop"]["error"].is_string());
+    assert_eq!(
+        fs::read_to_string(config.join("quic.env")).unwrap(),
+        settings
+    );
     assert!(!sync(&outsider, "HEAD").status.success());
     assert_eq!(store.path().read_dir().unwrap().count(), 0);
     for (to, count) in [("HEAD~1", 3), ("HEAD", 2), ("HEAD", 0)] {

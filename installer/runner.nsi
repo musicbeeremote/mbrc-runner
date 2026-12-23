@@ -20,6 +20,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${SOURCE}\LICENSE"
+!insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
@@ -43,6 +44,7 @@ Function .onInit
 FunctionEnd
 
 Section "Runner"
+  SectionIn RO
   SetOutPath "$INSTDIR"
   SetOverwrite on
   File "${SOURCE}\mbrc-runner.exe"
@@ -77,7 +79,34 @@ Section "Runner"
   WriteRegDWORD HKLM "${UNINSTALL}" "NoRepair" 1
 SectionEnd
 
+Section "Desktop tray" Tray
+  SetShellVarContext all
+  SetOutPath "$INSTDIR"
+  File "${SOURCE}\mbrc-tray.exe"
+  SetOutPath "$INSTDIR\scripts"
+  File "${SOURCE}\scripts\tray-dialog.ps1"
+  SetOutPath "$INSTDIR"
+  CreateDirectory "$SMPROGRAMS\MBRC Desktop"
+  CreateShortcut "$SMPROGRAMS\MBRC Desktop\MBRC Desktop.lnk" "$INSTDIR\mbrc-tray.exe"
+  CreateShortcut "$SMPROGRAMS\MBRC Desktop\Desktop settings.lnk" "$INSTDIR\mbrc-tray.exe" "--setup"
+  CreateShortcut "$SMPROGRAMS\MBRC Desktop\Remove my desktop settings.lnk" "$INSTDIR\mbrc-tray.exe" "--remove"
+SectionEnd
+
 Section "Uninstall"
+  SetShellVarContext all
+  IfFileExists "$INSTDIR\mbrc-tray.exe" 0 trayRemoved
+  ClearErrors
+  Delete "$INSTDIR\mbrc-tray.exe"
+  IfErrors 0 trayRemoved
+    MessageBox MB_ICONSTOP "Exit MBRC Desktop before uninstalling." /SD IDOK
+    Abort
+  trayRemoved:
+  Delete "$SMPROGRAMS\MBRC Desktop\MBRC Desktop.lnk"
+  Delete "$SMPROGRAMS\MBRC Desktop\Desktop settings.lnk"
+  Delete "$SMPROGRAMS\MBRC Desktop\Remove my desktop settings.lnk"
+  RMDir "$SMPROGRAMS\MBRC Desktop"
+  Delete "$INSTDIR\scripts\tray-dialog.ps1"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MBRC Desktop"
   SetRegView 64
   ClearErrors
   Delete "$INSTDIR\mbrc-runner.exe"
