@@ -9,7 +9,7 @@ use std::{
     ptr::{null, null_mut},
     sync::{
         Arc,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicU8, AtomicU32, Ordering},
         mpsc,
     },
     time::Duration,
@@ -25,6 +25,29 @@ use windows_sys::{
 
 const CALLBACK: u32 = WM_APP + 1;
 const FINISHED: u32 = WM_APP + 2;
+const OPEN_MENU: u32 = WM_APP + 3;
+const RESTORE: u32 = WM_APP + 4;
+static TASKBAR: AtomicU32 = AtomicU32::new(0);
+
+unsafe extern "system" fn events(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let taskbar = TASKBAR.load(Ordering::Acquire);
+    let forward = match message {
+        CALLBACK if matches!(lparam as u32, WM_LBUTTONUP | WM_RBUTTONUP) => OPEN_MENU,
+        id if taskbar != 0 && id == taskbar => RESTORE,
+        WM_CLOSE => return 0,
+        _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
+    };
+    unsafe {
+        PostMessageW(window, forward, 0, 0);
+    }
+    0
+}
+
 const ONLINE: u8 = 1;
 const MAPPED: u8 = 2;
 const BUSY: u8 = 4;
@@ -61,9 +84,13 @@ fn pixels() -> [u32; 1024] {
 impl Tray {
     fn new() -> Result<Self> {
         unsafe {
+            TASKBAR.store(
+                RegisterWindowMessageW(w!("TaskbarCreated")),
+                Ordering::Release,
+            );
             let instance = GetModuleHandleW(null());
             let class = WNDCLASSW {
-                lpfnWndProc: Some(DefWindowProcW),
+                lpfnWndProc: Some(events),
                 hInstance: instance,
                 lpszClassName: w!("MBRCTrayWindow"),
                 ..Default::default()
@@ -202,13 +229,29 @@ impl Drop for Tray {
 }
 
 pub fn smoke() -> Result<u8> {
-    let _tray = Tray::new()?;
+    let tray = Tray::new()?;
+    let taskbar = TASKBAR.load(Ordering::Acquire);
+    if taskbar == 0 {
+        return Err("Failed to register taskbar recreation".into());
+    }
+    for (event, data, expected) in [
+        (CALLBACK, WM_LBUTTONUP, OPEN_MENU),
+        (CALLBACK, WM_RBUTTONUP, OPEN_MENU),
+        (taskbar, 0, RESTORE),
+    ] {
+        let mut msg = MSG::default();
+        unsafe {
+            SendMessageW(tray.window, event, 1, data as LPARAM);
+            if PeekMessageW(&mut msg, tray.window, expected, expected, PM_REMOVE) == 0 {
+                return Err("Tray event delivery failed".into());
+            }
+        }
+    }
     Ok(0)
 }
 
 pub fn run(mut app: Companion) -> Result<u8> {
     let tray = Tray::new()?;
-    let taskbar = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     for _ in 0..30 {
         if tray.notify(NIM_ADD) {
             break;
@@ -253,13 +296,11 @@ pub fn run(mut app: Companion) -> Result<u8> {
             code = message.wParam as u8;
             break;
         }
-        if message.message == taskbar && taskbar != 0 {
+        if message.message == RESTORE {
             tray.notify(NIM_ADD);
             continue;
         }
-        if message.message == CALLBACK
-            && matches!(message.lParam as u32, WM_LBUTTONUP | WM_RBUTTONUP)
-        {
+        if message.message == OPEN_MENU {
             let id = tray.menu(status.load(Ordering::Acquire));
             if id > 0 {
                 let _ = tx.try_send(id);

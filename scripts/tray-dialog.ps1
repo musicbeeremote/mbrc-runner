@@ -1,10 +1,15 @@
-param([Parameter(Mandatory)][ValidateSet('Settings','Log','Pair','Remove','Test')][string]$Action)
+param([Parameter(Mandatory)][ValidateSet('Settings','Log','Pair','Remove','Test','CheckAccount')][string]$Action)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $private = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'MBRC-Runner'
 $path = Join-Path $private 'tray.json'
 $startupKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $startupName = 'MBRC Desktop'
+if ($Action -eq 'CheckAccount') {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    if (!$identity.User.IsAccountSid() -or $identity.Groups.Value -contains 'S-1-5-32-544' -or ![Diagnostics.Process]::GetCurrentProcess().SessionId) { throw 'Choose a non-administrator account in an interactive session.' }
+    return
+}
 if ($Action -eq 'Remove') {
     Remove-ItemProperty -LiteralPath $startupKey -Name $startupName -ErrorAction SilentlyContinue
     return

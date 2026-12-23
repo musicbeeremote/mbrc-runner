@@ -72,6 +72,7 @@ pub fn run() -> Result<u8> {
         if !settings.account.eq_ignore_ascii_case(&user) {
             return Err("Unexpected desktop account".into());
         }
+        script("CheckAccount")?;
         let _lock = exclusive(&private, "tray-agent.lock")?;
         let mut tray = Companion::new(private, settings)?;
         if tray.identity().join("peer.der").is_file() {
