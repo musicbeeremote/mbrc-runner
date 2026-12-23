@@ -1,33 +1,30 @@
 # Windows build runner roadmap
 
 The `verify` operation syncs one committed snapshot and builds and tests
-a separate copy under a worker lock. The Windows worker supports a
-dedicated SSH key with a forced command. Cargo caches intermediates
+a separate copy under a worker lock. The worker requires a pinned QUIC peer. Cargo caches intermediates
 across jobs in a private worker root. See the [worker guide](worker.md)
 for installation, cache isolation and revocation.
 
 ## 1. Snapshot transfer
 
-Local staging checks the requested base. SSH sync checks each path against
+Local staging checks the requested base. QUIC sync checks each path against
 the published SHA-256 manifest and transfers only missing or changed content.
 Both paths verify a fresh generation before publishing it.
 
 - Recover abandoned transfers and unrecorded directories after hard interruption.
-- Bound stalled sessions and test disconnection during live SSH transfers.
+- Bound stalled sessions and test disconnection during live QUIC transfers.
 - Later, support local edits through an explicit preview and opt-in inclusion
   of new files. Review sensitive paths before any transfer.
 
 ## 2. Verify through a restricted Windows worker
 
-Keep a fixed profile on the VM under operator control. Start with the
-existing SSH workflow as a baseline. Permit only named actions and validated
+Keep a fixed profile on the VM under operator control. Permit only named actions and validated
 arguments. Treat source builds as code execution. Use an isolated disposable
 VM and an unprivileged account with no personal credentials.
 
 - Exercise cancellation races when a stage finishes or the client disconnects.
 - Expand the disk and tool preflight to check MSBuild and installed targets.
 - Test retention under disk pressure and concurrent requests.
-- Add automated SSH checks for shell and forwarding restrictions.
 
 ## 3. Compare SSH and QUIC
 
@@ -50,13 +47,13 @@ They include process startup and storage overhead. Repeat on representative
 projects, record actual wire bytes and measure empty stores before choosing
 a default transport.
 
-The opt-in QUIC listener accepts a single explicitly enrolled peer. It
+The QUIC listener accepts a single explicitly enrolled peer. It
 runs the same worker over a bidirectional stream and forwards diagnostics
 on a separate unidirectional stream. Operator enrollment is out of band.
 There is no network pairing endpoint. Before broadening access, review
 credential isolation, exercise interruption
 during publication and design short-lived enrollment for multiple clients.
-Keep SSH available for rollback.
+
 
 ## 4. Separate desktop operations
 

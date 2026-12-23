@@ -134,3 +134,50 @@ containing MusicBee.exe. Generate a fresh batch for each test run.
 Import the printed batch under `TestData` into the disposable database.
 The script creates six silent WAV files by default. It never cleans an
 existing batch. Keep destructive operations limited to these files.
+
+## Update an existing portable test plugin (unreleased)
+
+Use the [verified bundle retrieval procedure](worker.md#retrieve-a-verified-plugin-bundle-protocol-v5-unreleased).
+Review the exact commit before installing. On the trusted client run
+`sha256sum verification.json` and keep the digest separately. Transfer the
+unchanged report and the three fetched files to a private, local desktop
+directory. Never grant the desktop access to the build store.
+
+Run the installed script as the limited desktop user. Set `$install` to the
+runner installation, `$portable` to the portable test application, `$bundle`
+to the fetched directory, `$report` to the JSON file and `$pin` to the
+digest from the client. Use absolute paths on a fixed local drive. All three
+plugin files must already exist in the portable Plugins directory.
+
+```powershell
+$update = Join-Path $install 'scripts\install-plugin.ps1'
+$options = @{
+    PortableRoot = $portable
+    Bundle = $bundle
+    Report = $report
+    ReportSha256 = $pin
+}
+& $update @options -WhatIf
+```
+
+Close the test instance and keep the desktop helper idle. Run the update
+and save the backup path and restore digest separately before restarting.
+
+```powershell
+$saved = & $update @options
+$saved | Format-List
+```
+
+The installer stages and verifies all bytes before replacing individual
+files. A caught replacement error triggers rollback. A crash or power loss
+can leave a partial update. Keep MusicBee closed if rollback fails. To
+recover after an interruption use the printed backup path, its
+`restore.json` and the printed restore digest. To undo a completed update
+after closing MusicBee use the saved values.
+
+```powershell
+& $update -Restore -PortableRoot $portable -Bundle $saved.Backup -Report $saved.Report -ReportSha256 $saved.ReportSha256
+```
+
+The installer leaves backups under the portable root. Retain the last
+working backup until startup and the plugin API have been checked.

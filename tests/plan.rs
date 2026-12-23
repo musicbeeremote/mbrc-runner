@@ -168,45 +168,35 @@ fn failed_delta_does_not_publish_partial_tree() {
 
 #[cfg(unix)]
 fn remote(repo: &Path, root: &Path, action: &str, target: &str, profile: Option<&Path>) -> Output {
-    use std::os::unix::fs::PermissionsExt;
-    let ssh = root.join("ssh");
-    fs::write(
-        &ssh,
-        r#"#!/bin/sh
-for last do :; done
-test "$last" = mbrc-runner-sync || exit 1
-if test -n "$PROFILE"; then
-    exec "$RUNNER" worker "$STORE" --profile "$PROFILE"
-fi
-exec "$RUNNER" worker "$STORE"
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700)).unwrap();
-
+    let dir = tempdir().unwrap();
+    let server = dir.path().join("server");
+    let client = dir.path().join("client");
+    let sh = identity(&server, "server");
+    let ch = identity(&client, "client");
+    assert!(enroll(&server, &client, &ch));
+    assert!(enroll(&client, &server, &sh));
     let runner = env!("CARGO_BIN_EXE_mbrc-runner");
+    let mut cmd = Command::new(runner);
+    cmd.env("STORE", root)
+        .args(["quic-listen", "127.0.0.1:0"])
+        .arg(server)
+        .arg(root);
+    if let Some(script) = profile {
+        cmd.arg("--profile").arg(script);
+    }
+    let (_listener, addr) = listen(&mut cmd);
     Command::new(runner)
-        .env("RUNNER", runner)
-        .env("STORE", root)
-        .env("PROFILE", profile.unwrap_or(Path::new("")))
-        .env(
-            "PATH",
-            std::env::join_paths(
-                std::iter::once(root.to_owned())
-                    .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-            )
-            .unwrap(),
-        )
+        .env("MBRC_QUIC_IDENTITY", client)
         .arg(action)
         .arg(repo)
-        .args(["test-worker", target])
+        .args([&addr, target])
         .output()
         .unwrap()
 }
 
 #[cfg(unix)]
 #[test]
-fn sync_over_stdio_reuses_only_verified_content() {
+fn sync_over_quic_reuses_only_verified_content() {
     let repo = fixture();
     let root = tempdir().unwrap();
     let run = |target: &str| remote(repo.path(), root.path(), "sync", target, None);
@@ -237,13 +227,13 @@ fn sync_over_stdio_reuses_only_verified_content() {
 }
 
 #[test]
-fn rejects_ssh_options() {
+fn rejects_non_quic_destinations() {
     let output = Command::new(env!("CARGO_BIN_EXE_mbrc-runner"))
-        .args(["sync", "nonexistent-repository", "-V"])
+        .args(["sync", "nonexistent-repository", "old-worker"])
         .output()
         .unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid SSH alias"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("expected quic://ip:port"));
 }
 
 #[cfg(unix)]
@@ -267,6 +257,8 @@ build)
     test "$(cat stable)" = 1
     echo dirty > stable
     mkdir -p build/bin/plugin/Release/net48
+    echo core > build/bin/plugin/Release/net48/mbrc_core.dll
+    echo helper > build/bin/plugin/Release/net48/mbrc-helper.exe
     echo plugin > build/bin/plugin/Release/net48/mb_remote.dll ;;
 rust)
     test "$(cat stable)" = dirty
@@ -310,10 +302,55 @@ esac
         .unwrap(),
         b"1"
     );
+    let report_path = operator.path().join("report.json");
+    fs::write(&report_path, &output.stdout).unwrap();
+    let downloads = tempdir().unwrap();
+    let fetch = |profile: Option<&Path>| {
+        remote(
+            &report_path,
+            root.path(),
+            "fetch",
+            downloads.path().to_str().unwrap(),
+            profile,
+        )
+    };
+    assert!(!fetch(None).status.success());
+    let fetched = fetch(Some(&profile));
+    assert!(
+        fetched.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fetched.stderr)
+    );
+    let dir = String::from_utf8(fetched.stdout).unwrap();
+    let path = Path::new(dir.trim());
+    assert_eq!(
+        fs::read_to_string(path.join("mbrc-helper.exe")).unwrap(),
+        "helper\n"
+    );
+    assert_eq!(
+        fs::read_to_string(path.join("mbrc_core.dll")).unwrap(),
+        "core\n"
+    );
+    assert_eq!(
+        fs::read_to_string(path.join("mb_remote.dll")).unwrap(),
+        "plugin\n"
+    );
+    let helper = root
+        .path()
+        .join(job["artifact"].as_str().unwrap())
+        .with_file_name("mbrc-helper.exe");
+    fs::write(&helper, "changed").unwrap();
+    assert!(!fetch(Some(&profile)).status.success());
+    fs::write(&helper, "helper\n").unwrap();
+    assert!(run(Some(&profile)).status.success());
+    assert!(!fetch(Some(&profile)).status.success());
+    assert_eq!(fs::read_dir(downloads.path()).unwrap().count(), 1);
     fs::write(&profile, "#!/bin/sh\nexit 9\n").unwrap();
     let output = run(Some(&profile));
     assert!(!output.status.success());
     let fail: Value = serde_json::from_slice(&output.stdout).unwrap();
+    fs::write(&report_path, &output.stdout).unwrap();
+    assert!(!fetch(Some(&profile)).status.success());
     assert_ne!(fail["job"]["id"], job["id"]);
     assert_eq!(fail["job"]["stages"].as_array().unwrap().len(), 1);
     assert_eq!(fail["job"]["stages"][0]["exit_code"], 9);
@@ -518,6 +555,59 @@ fn exercise_quic(brokered: bool) {
             serde_json::from_slice::<Value>(&result.stdout).unwrap()["job"]["stages"][0]["cancelled"],
             true
         );
+        fs::write(
+            dir.path().join("profile"),
+            r#"#!/bin/sh
+set -eu
+if test "$1" = build; then
+    out=build/bin/plugin/Release/net48
+    mkdir -p "$out"
+    echo plugin > "$out/mb_remote.dll"
+    echo core > "$out/mbrc_core.dll"
+    head -c 262144 /dev/zero > "$out/mbrc-helper.exe"
+fi
+"#,
+        )
+        .unwrap();
+        let verified = Command::new(runner)
+            .env("MBRC_QUIC_IDENTITY", &client)
+            .arg("verify")
+            .arg(repo.path())
+            .arg(&addr)
+            .output()
+            .unwrap();
+        assert!(
+            verified.status.success(),
+            "{}",
+            String::from_utf8_lossy(&verified.stderr)
+        );
+        let report = dir.path().join("report.json");
+        fs::write(&report, verified.stdout).unwrap();
+        let fetch = |identity: &Path| {
+            Command::new(runner)
+                .env("MBRC_QUIC_IDENTITY", identity)
+                .arg("fetch")
+                .arg(&report)
+                .arg(&addr)
+                .arg(dir.path())
+                .output()
+                .unwrap()
+        };
+        assert!(!fetch(&outsider).status.success());
+        let fetched = fetch(&client);
+        assert!(
+            fetched.status.success(),
+            "{}",
+            String::from_utf8_lossy(&fetched.stderr)
+        );
+        assert_eq!(
+            Path::new(String::from_utf8(fetched.stdout).unwrap().trim())
+                .join("mbrc-helper.exe")
+                .metadata()
+                .unwrap()
+                .len(),
+            262144
+        );
     }
     assert!(
         Command::new(runner)
@@ -646,4 +736,45 @@ fn pairing_requires_confirmed_matching_roles_and_preserves_existing_trust() {
         fs::read(server.join("peer.der")).unwrap(),
         fs::read(client.join("identity.der")).unwrap()
     );
+}
+
+#[test]
+fn desktop_rejects_build_clients_and_worker_requests() {
+    let dir = tempdir().unwrap();
+    let root = tempdir().unwrap();
+    fs::write(root.path().join("MusicBee.exe"), "synthetic").unwrap();
+    let server = dir.path().join("server");
+    let client = dir.path().join("desktop");
+    let builder = dir.path().join("builder");
+    let sh = identity(&server, "server");
+    let ch = identity(&client, "client");
+    identity(&builder, "client");
+    assert!(enroll(&server, &client, &ch));
+    assert!(enroll(&client, &server, &sh));
+    assert!(enroll(&builder, &server, &sh));
+    let runner = env!("CARGO_BIN_EXE_mbrc-runner");
+    let (_listener, addr) = listen(
+        Command::new(runner)
+            .args(["quic-desktop", "127.0.0.1:0"])
+            .arg(&server)
+            .arg(root.path()),
+    );
+    let status = |id: &Path| {
+        Command::new(runner)
+            .env("MBRC_DESKTOP_IDENTITY", id)
+            .args(["desktop", &addr, "status"])
+            .output()
+            .unwrap()
+    };
+    assert!(!status(&builder).status.success());
+    assert!(!root.path().join(".mbrc-desktop.lock").exists());
+    let check = Command::new(runner)
+        .env("MBRC_QUIC_IDENTITY", &client)
+        .args(["check", &addr])
+        .output()
+        .unwrap();
+    assert!(!check.status.success());
+    assert!(!root.path().join(".mbrc-desktop.lock").exists());
+    assert!(!status(&client).status.success());
+    assert!(root.path().join(".mbrc-desktop.lock").is_file());
 }

@@ -1,8 +1,4 @@
-use crate::{
-    Tree,
-    lifecycle::Active,
-    stage::{self, Result},
-};
+use crate::{Tree, bundle, lifecycle::Active, stage::Result};
 use command_group::CommandGroup;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -18,6 +14,8 @@ pub struct Job {
     pub id: String,
     stages: Vec<Stage>,
     artifact: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_sha256: Option<bundle::Hashes>,
     pub passed: bool,
 }
 
@@ -149,8 +147,10 @@ pub fn run(root: &Path, profile: &Path, snapshot: &Path, tree: &Tree) -> Result<
         fs::create_dir_all(dest.parent().unwrap())?;
         fs::copy(snapshot.join(path), dest)?;
     }
-    if dir.path().join(ARTIFACT).try_exists()? {
-        return Err("pre-existing Release artifact".into());
+    for name in bundle::FILES {
+        if dir.path().join(bundle::DIRECTORY).join(name).try_exists()? {
+            return Err("pre-existing Release artifact".into());
+        }
     }
     let path = dir.keep();
     let id = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -159,8 +159,10 @@ pub fn run(root: &Path, profile: &Path, snapshot: &Path, tree: &Tree) -> Result<
         id,
         stages: vec![],
         artifact: None,
+        plugin_sha256: None,
         passed: false,
     };
+    let mut built = None;
     for name in ["build", "rust", "csharp"] {
         #[cfg(windows)]
         let mut command = {
@@ -192,14 +194,21 @@ pub fn run(root: &Path, profile: &Path, snapshot: &Path, tree: &Tree) -> Result<
             return Ok(job);
         }
         if name == "build" {
-            if let Err(e) = stage::check(&path.join(ARTIFACT), false) {
-                eprintln!("missing Release artifact: {e}");
-                return Ok(job);
-            }
-            job.artifact = Some(format!("{}/{ARTIFACT}", job.id));
+            built = match bundle::export(&path, io::sink()) {
+                Ok(hashes) => Some(hashes),
+                Err(e) => {
+                    eprintln!("missing Release artifact: {e}");
+                    return Ok(job);
+                }
+            };
         }
     }
+    if Some(bundle::export(&path, io::sink())?) != built {
+        return Err("plugin changed during verification".into());
+    }
     if active.finish()? {
+        job.plugin_sha256 = built;
+        job.artifact = Some(format!("{}/{ARTIFACT}", job.id));
         job.passed = true;
     } else if let Some(last) = job.stages.last_mut() {
         last.cancelled = true;

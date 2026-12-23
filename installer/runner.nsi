@@ -21,10 +21,18 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${SOURCE}\LICENSE"
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_NOTCHECKED
+!define MUI_FINISHPAGE_RUN_TEXT "Open guided QUIC setup"
+!define MUI_FINISHPAGE_RUN_FUNCTION LaunchSetup
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
+
+Function LaunchSetup
+  Exec '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NoExit -ExecutionPolicy Bypass -File "$INSTDIR\scripts\setup.ps1"'
+FunctionEnd
 
 Function .onInit
   ${IfNot} ${RunningX64}
@@ -44,9 +52,12 @@ Section "Runner"
   SetOutPath "$INSTDIR\profiles"
   File "${SOURCE}\profiles\plugin.ps1"
   SetOutPath "$INSTDIR\scripts"
-  File "${SOURCE}\scripts\install-worker.ps1"
+  File "${SOURCE}\scripts\setup.ps1"
+  File "${SOURCE}\scripts\start-desktop.ps1"
+  File "${SOURCE}\scripts\desktop-action.ps1"
   File "${SOURCE}\scripts\register-quic.ps1"
   File "${SOURCE}\scripts\new-test-tracks.ps1"
+  File "${SOURCE}\scripts\install-plugin.ps1"
   File "${SOURCE}\scripts\initialize-roles.ps1"
   SetOutPath "$INSTDIR\docs"
   File "${SOURCE}\docs\setup.md"
@@ -74,9 +85,12 @@ Section "Uninstall"
     MessageBox MB_ICONSTOP "Stop the worker before uninstalling." /SD IDOK
     Abort
   Delete "$INSTDIR\profiles\plugin.ps1"
-  Delete "$INSTDIR\scripts\install-worker.ps1"
+  Delete "$INSTDIR\scripts\setup.ps1"
+  Delete "$INSTDIR\scripts\start-desktop.ps1"
+  Delete "$INSTDIR\scripts\desktop-action.ps1"
   Delete "$INSTDIR\scripts\register-quic.ps1"
   Delete "$INSTDIR\scripts\new-test-tracks.ps1"
+  Delete "$INSTDIR\scripts\install-plugin.ps1"
   Delete "$INSTDIR\scripts\initialize-roles.ps1"
   Delete "$INSTDIR\docs\setup.md"
   Delete "$INSTDIR\docs\worker.md"

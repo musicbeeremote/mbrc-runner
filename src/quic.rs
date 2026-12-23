@@ -259,10 +259,11 @@ async fn connect(endpoint: &Endpoint, addr: SocketAddr, dir: &Path) -> Result<Co
 
 pub fn exchange<T>(
     addr: SocketAddr,
+    variable: &str,
     operation: impl FnOnce(Box<dyn Read>, Box<dyn Write>) -> Result<T>,
 ) -> Result<T> {
-    let dir = env::var_os("MBRC_QUIC_IDENTITY")
-        .ok_or("set MBRC_QUIC_IDENTITY to the client identity directory")?;
+    let dir = env::var_os(variable)
+        .ok_or_else(|| format!("set {variable} to the client identity directory"))?;
     let dir = Path::new(&dir);
     let rt = runtime()?;
     let _guard = rt.enter();
@@ -368,11 +369,19 @@ async fn spawn_worker(
         drop(stdin);
         Ok::<_, io::Error>(())
     };
-    let (_, _, _, status) = tokio::try_join!(
-        upload,
+    let completion = async {
+        tokio::select! {
+            result = upload => {
+                result?;
+                child.wait().await
+            }
+            status = child.wait() => status,
+        }
+    };
+    let (_, _, status) = tokio::try_join!(
         tokio::io::copy(&mut stdout, output),
         tokio::io::copy(&mut stderr, logs),
-        child.wait()
+        completion
     )?;
     if !status.success() {
         return Err("worker request failed".into());
@@ -415,6 +424,17 @@ pub fn listen(addr: SocketAddr, dir: &Path, root: &Path, profile: Option<&Path>)
     if let Some(profile) = profile {
         worker.arg("--profile").arg(profile);
     }
+    serve(addr, dir, Backend::Worker(worker))
+}
+
+pub fn desktop(addr: SocketAddr, dir: &Path, root: &Path) -> Result<()> {
+    stage::check(root, true)?;
+    stage::check(&root.join("MusicBee.exe"), false)?;
+    if !root.is_absolute() || dir.canonicalize()?.starts_with(root.canonicalize()?) {
+        return Err("use an absolute portable directory and separate identity".into());
+    }
+    let mut worker = std::process::Command::new(env::current_exe()?);
+    worker.arg("desktop-worker").arg(root);
     serve(addr, dir, Backend::Worker(worker))
 }
 

@@ -4,12 +4,14 @@ Stage, build and test committed source on a Windows VM. The included profile
 targets the [MusicBee Remote plugin](https://github.com/musicbeeremote/mbrc-plugin).
 
 The CLI reads Git objects and leaves the checkout unchanged. You can inspect
-a plan, stage a local snapshot, sync over SSH or QUIC, or run a full verification.
+a plan, stage a local snapshot, sync over QUIC, or run a full verification.
 
 For a VM with a media library, [separate the broker, builder and test desktop](docs/isolation.md) before running builds.
 
 [Set up a Linux client and Windows worker](docs/setup.md) for a new machine.
 [Verify downloads](docs/release.md), then [pair the two machines](docs/setup.md#pair-linux-and-windows-over-quic) and run `mbrc-runner check "$destination"` before sending source.
+
+[Set up the desktop companion](docs/setup.md#guided-windows-setup) to control the portable test player and deploy reviewed builds.
 
 ## Try it
 
@@ -76,12 +78,12 @@ per relative path and 255 UTF-16 code units per component.
 
 ## Sync to a worker
 
-Configure a dedicated SSH alias and a restricted worker using the
+Pair a dedicated QUIC client and a restricted worker using the
 [worker setup and protocol](docs/worker.md). Review the committed content and
 confirm the destination before transferring source.
 
 ```sh
-cargo run --locked -- sync ../mbrc-plugin build-vm HEAD
+cargo run --locked -- sync ../mbrc-plugin "$destination" HEAD
 ```
 
 The target defaults to HEAD. The worker requests file bodies whose SHA-256
@@ -95,7 +97,7 @@ Enable the [operator profile](docs/worker.md#enable-verification) on a
 disposable Windows VM. Only submit trusted source. Builds execute project code.
 
 ```sh
-cargo run --locked -- verify ../mbrc-plugin build-vm HEAD
+cargo run --locked -- verify ../mbrc-plugin "$destination" HEAD
 ```
 
 With the same arguments as `sync`, `verify` syncs once and runs the Release
@@ -108,10 +110,10 @@ using an artifact. Verification leaves MusicBee untouched.
 ## Cancel verification
 
 Once the worker starts the job, stderr shows a line like `Job job-Ab12Cd`.
-From a second terminal, pass that ID and the same SSH alias.
+From a second terminal, pass that ID and the same QUIC destination.
 
 ```sh
-mbrc-runner cancel build-vm job-Ab12Cd
+mbrc-runner cancel "$destination" job-Ab12Cd
 ```
 
 The response acknowledges the request. The original verification exits
