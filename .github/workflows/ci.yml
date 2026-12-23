@@ -76,6 +76,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y minisign
           bash scripts/test-signing.sh
+          bash scripts/test-install-linux.sh
       - name: Smoke test Linux archive
         if: runner.os == 'Linux'
         run: |

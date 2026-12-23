@@ -12,6 +12,29 @@ and version 0.1.0. Select the intended tag and file before running them.
 
 ## Linux
 
+From a trusted checkout containing the installer and independently pinned
+active key, run the following for the latest stable release.
+
+```sh
+bash scripts/install-linux.sh
+bash scripts/install-linux.sh --check
+```
+
+Append a stable tag to either command to pin the version. The script verifies
+the Minisign signature and exact package hash, then verifies GitHub attestations
+for the archive, checksum file and signature against the repository, workflow,
+tag and commit. GitHub CLI must support `--deny-self-hosted-runners` and
+`--source-digest`. A key rotation requires updating the trusted checkout.
+Never use a script and key taken solely from an unverified download.
+
+Only the executable is installed, using a same-directory rename under
+`~/.local/bin`. A different previous binary is retained under
+`~/.local/state/mbrc-runner/`. An unchanged binary is left in place.
+To roll back to a trusted release, run the installer with the older tag.
+The installer does not change shell profiles or pairing material.
+
+For a manual check and install with the example version, use the commands below.
+
 ```sh
 set -eu
 file=mbrc-runner-0.1.0-linux-x86_64.tar.gz

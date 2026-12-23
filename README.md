@@ -15,6 +15,13 @@ For a VM with a media library, [separate the broker, builder and test desktop](d
 
 On Windows the [optional tray companion](docs/setup.md#use-the-optional-windows-tray) can start at sign-in and manage the limited desktop session without a console.
 
+## Install on Linux
+
+From a trusted checkout with the [release keys](docs/release.md) pinned,
+run `bash scripts/install-linux.sh` to verify the latest stable release and
+install it in `~/.local/bin`. Use `bash scripts/install-linux.sh --check`
+to verify an existing installation. See [prerequisites and pairing](docs/setup.md).
+
 ## Try it
 
 Install Git and Rust through rustup. Run from this repository with a local

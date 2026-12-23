@@ -6,21 +6,28 @@ not install the plugin or restart MusicBee.
 
 ## Install the client
 
-Install Git, rustup, a C compiler, CMake and make. Obtain the runner and
-plugin repositories and open the runner checkout. The repository toolchain
-file selects the Rust version. On a new machine, run these commands from
-the runner root.
+For x86-64 Linux, use a trusted checkout of this repository with
+[verified release keys](release.md). Install Git, GitHub CLI, Minisign,
+GNU coreutils, tar and gzip. Authenticate GitHub CLI with `gh auth login`
+if needed. No Rust toolchain or administrator access is required to install
+the published binary.
 
 ```sh
-cargo install --locked --path .
-mbrc-runner --help
-cd ../mbrc-plugin
-mbrc-runner plan . HEAD
+bash scripts/install-linux.sh
+mbrc-runner --version
 ```
 
-If the shell cannot find the client, add `$HOME/.cargo/bin` to PATH. Inspect
-the plan before sending source. Commit any changes you want included. Keep
-identity files and machine settings outside both repositories.
+The installer selects the latest stable GitHub release. Pass a tag to
+choose a specific release, for example `bash scripts/install-linux.sh v0.2.0`.
+Use `bash scripts/install-linux.sh --check` to compare the installed binary
+with the latest verified release without modifying it. Both commands need
+network access. Prefer an explicit tag when matching an existing Windows VM.
+If needed, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile.
+
+For development builds, install rustup, a C compiler, CMake and make and
+run `cargo install --locked --path . --root "$HOME/.local"` from the runner
+checkout. Keep development builds separate from the verified release when
+you need both. Keep identity files outside the checkout.
 
 ## Use QUIC
 
