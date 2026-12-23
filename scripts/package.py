@@ -53,11 +53,21 @@ def write_notices(stage, platform):
         f"{pkg['name']} v{pkg['version']}": pkg
         for pkg in metadata["packages"] if pkg["source"]
     }
+    workspace = tuple(
+        f"{pkg['name']} v{pkg['version']} ("
+        for pkg in metadata["packages"] if pkg["id"] in metadata["workspace_members"]
+    )
+    packages = ["-p", "mbrc-runner"]
+    if platform == "windows":
+        packages.extend(["-p", "mbrc-tray"])
     tree = subprocess.check_output([
-        "cargo", "tree", "--locked", "--target", target, "--edges", "normal",
+        "cargo", "tree", *packages, "--locked", "--target", target, "--edges", "normal",
         "--prefix", "none", "--format", "{p}", "--no-dedupe",
     ], cwd=ROOT, text=True)
-    names = sorted({line.removesuffix(" (proc-macro)") for line in tree.splitlines()[1:]})
+    names = sorted({
+        line.removesuffix(" (proc-macro)") for line in tree.splitlines()
+        if line and not line.startswith(workspace)
+    })
     if not names:
         raise SystemExit("Empty dependency list")
     with (stage / "THIRD-PARTY-NOTICES.txt").open("w", encoding="utf-8", newline="\n") as out:
