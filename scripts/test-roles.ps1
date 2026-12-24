@@ -35,7 +35,10 @@ try {
         }
         function Get-ScheduledTask($TaskPath,$TaskName) { $fake[$TaskName] }
         function Start-ScheduledTask($InputObject) { $InputObject.State = 'Running' }
-        function Stop-ScheduledTask($InputObject) { $InputObject.State = 'Ready' }
+        function Stop-ScheduledTask($InputObject) {
+            if ($simulation.mode -eq 'denyBuilder' -and $InputObject -eq $fake['MBRC-Runner-Builder']) { throw 'Access denied' }
+            $InputObject.State = 'Ready'
+        }
         $simulation = @{polls=0;mode='healthy'}
         function Start-Sleep($Seconds,$Milliseconds) {}
         function Get-Process($Id) { [pscustomobject]@{Path="$Install\mbrc-runner.exe"} }
@@ -46,10 +49,19 @@ try {
             if ($simulation.mode -eq 'restarted' -and $simulation.polls -gt 2) { $LocalPort++ }
             [pscustomobject]@{OwningProcess=$LocalPort}
         }
-        $busy = [IO.File]::Open("$data\store\worker.lock",'CreateNew','Write','None')
+        & "$Install\scripts\setup.ps1" -Maintenance Pause
+        if (@($fake.Values | Where-Object State -ne Ready).Count) { throw 'Fresh workers still running' }
+        & "$Install\scripts\setup.ps1" -Maintenance Resume
+        $simulation.polls = 0
+        $busy = [IO.File]::Open("$data\store\worker.lock",'Open','Write','None')
         $rejected = $false
         try { & "$Install\scripts\setup.ps1" -Maintenance Pause } catch { $rejected = $true } finally { $busy.Dispose() }
         if (!$rejected -or @($fake.Values | Where-Object State -ne Running).Count) { throw 'Active worker interrupted' }
+        $simulation.mode = 'denyBuilder'
+        $rejected = $false
+        try { & "$Install\scripts\setup.ps1" -Maintenance Pause } catch { $rejected = $_.Exception.Message -like '*MBRC-Runner-Builder*Access denied*' }
+        if (!$rejected -or @($fake.Values | Where-Object State -ne Running).Count) { throw 'Broker rollback failed' }
+        $simulation.mode = 'healthy'
         $stale = New-Item -ItemType File -Path "$data\store\running-job-stale1"
         & "$Install\scripts\setup.ps1" -Maintenance Pause
         $stale.Delete()

@@ -135,11 +135,17 @@ Only accept trusted project code. A build runs with the worker's privileges,
 including access to its writable caches and identity. Use a separate VM for
 a different trust domain.
 
-[Verify the Windows download](release.md) before running setup. Exit the tray and any
-foreground companion. From 0.5.0 interactive setup can offer to pause the
+[Verify the Windows download](release.md) before running setup. Exit any
+foreground companion. For a tray installed by v0.5.0 or earlier, choose
+**Exit** from the tray menu before upgrading. Newer interactive installers
+can ask a compatible MBRC Desktop tray in the current session to exit.
+Confirm the MusicBee prompt if shown. If the tray is busy, wait for the
+operation to finish, exit manually and select **Retry**.
+
+From 0.5.0 interactive setup can offer to pause the
 standard isolated Broker and Builder tasks. Both must be running with the
 expected limited roles and command lines. Setup requires exclusive access
-to the existing worker lock, which an active job holds, and ignores markers
+to the worker lock, which an active job holds, and ignores markers
 left by interrupted builds.
 It attempts to restart the Builder and then the Broker after replacement or
 when leaving the installer. Setup checks both tasks and their UDP listeners

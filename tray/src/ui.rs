@@ -27,6 +27,7 @@ const CALLBACK: u32 = WM_APP + 1;
 const FINISHED: u32 = WM_APP + 2;
 const OPEN_MENU: u32 = WM_APP + 3;
 const RESTORE: u32 = WM_APP + 4;
+const EXIT_REQUEST: u32 = WM_APP + 5;
 static TASKBAR: AtomicU32 = AtomicU32::new(0);
 
 unsafe extern "system" fn events(
@@ -39,7 +40,7 @@ unsafe extern "system" fn events(
     let forward = match message {
         CALLBACK if matches!(lparam as u32, WM_LBUTTONUP | WM_RBUTTONUP) => OPEN_MENU,
         id if taskbar != 0 && id == taskbar => RESTORE,
-        WM_CLOSE => return 0,
+        WM_CLOSE => EXIT_REQUEST,
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     };
     unsafe {
@@ -238,6 +239,7 @@ pub fn smoke() -> Result<u8> {
         (CALLBACK, WM_LBUTTONUP, OPEN_MENU),
         (CALLBACK, WM_RBUTTONUP, OPEN_MENU),
         (taskbar, 0, RESTORE),
+        (WM_CLOSE, 0, EXIT_REQUEST),
     ] {
         let mut msg = MSG::default();
         unsafe {
@@ -298,6 +300,12 @@ pub fn run(mut app: Companion) -> Result<u8> {
         }
         if message.message == RESTORE {
             tray.notify(NIM_ADD);
+            continue;
+        }
+        if message.message == EXIT_REQUEST {
+            if status.load(Ordering::Acquire) & BUSY == 0 {
+                let _ = tx.try_send(11);
+            }
             continue;
         }
         if message.message == OPEN_MENU {
