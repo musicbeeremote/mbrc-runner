@@ -17,6 +17,9 @@ On Windows the [optional tray companion](docs/setup.md#use-the-optional-windows-
 
 [Monitor MusicBee during a robustness run](docs/roadmap.md#monitor-musicbee) with runner 0.4.0 on both machines.
 
+With 0.5.0, [inspect build cache space](docs/worker.md#build-cache) or
+[run restart cycles](docs/roadmap.md#automate-lifecycle-checks).
+
 ## Install on Linux
 
 From a trusted checkout with the [release keys](docs/release.md) pinned,

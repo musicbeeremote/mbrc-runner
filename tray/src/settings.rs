@@ -48,8 +48,11 @@ impl Settings {
                 .unwrap_or_default()
                 .split('\\')
                 .collect();
-            if parts.len() != 2 || !parts.iter().all(|p| valid_component(p)) {
-                return Err("Enter a direct UNC share or leave it empty.".into());
+            if parts.len() < 2
+                || parts[0].contains('@')
+                || !parts.iter().all(|p| valid_component(p))
+            {
+                return Err("Enter a UNC share or subfolder, or leave it empty.".into());
             }
         }
         if s.drive.len() != 1 || !s.drive.as_bytes()[0].is_ascii_alphabetic() {
@@ -89,7 +92,12 @@ mod tests {
             ("address", "0.0.0.0"),
             ("portable", r"C:\a\..\b"),
             ("portable", r"\\host\share"),
-            ("share", r"\\server\share\folder"),
+            ("share", r"\\server\share\..\folder"),
+            ("share", r"\\server\share\\child"),
+            ("share", r"\\server\share\folder."),
+            ("share", r"\\server@443\share"),
+            ("share", r"\\server"),
+            ("share", r"\\?\UNC\server\share"),
             ("drive", "ZZ"),
             ("password", "synthetic"),
         ] {
@@ -97,6 +105,9 @@ mod tests {
             invalid[field] = json!(value);
             assert!(Settings::parse(invalid.to_string().as_bytes()).is_err());
         }
+        data["share"] = json!(r"\\server\media\Music Library\FLAC");
+        let nested = Settings::parse(data.to_string().as_bytes()).unwrap();
+        assert_eq!(nested.share, r"\\server\media\Music Library\FLAC");
         data["share"] = json!("");
         assert!(Settings::parse(data.to_string().as_bytes()).is_ok());
     }

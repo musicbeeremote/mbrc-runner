@@ -504,6 +504,19 @@ fn exercise_quic(brokered: bool) {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+    let usage = Command::new(runner)
+        .env("MBRC_QUIC_IDENTITY", &client)
+        .args(["cache", &addr])
+        .output()
+        .unwrap();
+    assert!(
+        usage.status.success(),
+        "{}",
+        String::from_utf8_lossy(&usage.stderr)
+    );
+    let bytes: Value = serde_json::from_slice(&usage.stdout).unwrap();
+    assert_eq!(bytes["cargo_bytes"], 0);
+    assert!(bytes["available_bytes"].as_u64().unwrap() > 0);
     let status: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(status["worker"], env!("CARGO_PKG_VERSION"));
     assert_eq!(status["verification_enabled"], cfg!(unix));

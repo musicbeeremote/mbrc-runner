@@ -49,6 +49,48 @@ Function .onInit
   SetRegView 64
 FunctionEnd
 
+Var Paused
+
+Function ResumeWorkers
+  ${If} $Paused == 1
+    StrCpy $Paused 0
+    nsExec::ExecToStack '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\setup.ps1" -Maintenance Resume'
+    Pop $0
+    Pop $1
+    ${If} $0 != 0
+      MessageBox MB_ICONSTOP "Could not restart workers. Check the Builder and Broker scheduled tasks. $1" /SD IDOK
+      SetErrorLevel 1
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function .onGUIEnd
+  Call ResumeWorkers
+FunctionEnd
+
+Function OfferPause
+  IfSilent done
+  IfFileExists "$INSTDIR\mbrc-runner.exe" 0 done
+  System::Call 'kernel32::CreateFileW(w "$INSTDIR\mbrc-runner.exe", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r0'
+  ${If} $0 != -1
+    System::Call 'kernel32::CloseHandle(p r0)'
+    Return
+  ${EndIf}
+  MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Pause the isolated Broker and Builder tasks for this upgrade? Setup checks for an idle worker and restarts the tasks afterwards." IDNO done
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "${SOURCE}\scripts\setup.ps1"
+  nsExec::ExecToStack '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\setup.ps1" -Maintenance Pause'
+  Pop $0
+  Pop $1
+  ${If} $0 == 0
+    StrCpy $Paused 1
+  ${Else}
+    MessageBox MB_ICONEXCLAMATION "Cannot pause workers. Check for an active job or a custom installation. $1"
+  ${EndIf}
+  done:
+FunctionEnd
+
 !macro CheckIdle File
   IfFileExists "$INSTDIR\${File}" 0 idle_${File}
   retry_${File}:
@@ -64,8 +106,9 @@ FunctionEnd
 
 Section "Runner"
   SectionIn RO
-  !insertmacro CheckIdle "mbrc-runner.exe"
   !insertmacro CheckIdle "mbrc-tray.exe"
+  Call OfferPause
+  !insertmacro CheckIdle "mbrc-runner.exe"
   SetOutPath "$INSTDIR"
   SetOverwrite on
   File "${SOURCE}\mbrc-runner.exe"
@@ -98,6 +141,7 @@ Section "Runner"
   WriteRegStr HKLM "${UNINSTALL}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   WriteRegDWORD HKLM "${UNINSTALL}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINSTALL}" "NoRepair" 1
+  Call ResumeWorkers
 SectionEnd
 
 Section "Desktop tray" Tray

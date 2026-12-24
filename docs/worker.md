@@ -24,10 +24,30 @@ It provides no security boundary against a malicious build.
 The worker sets `CARGO_BUILD_BUILD_DIR` to `cargo-cache` under its private
 root. Cargo reuses intermediates across serialized jobs. Each job keeps a
 fresh source directory, Cargo target directory and managed outputs. Use
-separate worker roots for unrelated repositories or trust domains. Remove
-the cache while the worker is idle to force recompilation. The plugin
-profile checks for a minimum of 4 GiB free before starting a build. This
-threshold is an operator default and cannot guarantee a build will fit.
+separate worker roots for unrelated repositories or trust domains.
+
+With 0.5.0 at both ends, run `mbrc-runner cache @build` while idle for
+available disk bytes, logical Cargo cache size, the cleanup threshold and
+the build reserve. This command never requests deletion. Logical file lengths
+can differ from allocated disk space, especially for hard links.
+
+Before accepting file content the worker estimates the full snapshot size,
+rounding each file to 4 KiB and allowing another 4 KiB per entry. Sync reserves
+64 MiB more. Verification allows two copies plus 4 GiB on Windows or 64 MiB
+on Unix. The plugin profile checks the Windows reserve again before building.
+
+Verification checks `cargo-cache` under the worker lock. Above 8 GiB or
+when available space falls short, it removes debug and release incremental
+state first, including target-specific profiles. If necessary it clears
+the remaining Cargo intermediates. It checks free space again and refuses
+the transfer if the estimate still does not fit. Redirected cache entries
+fail inspection. The worker does not prune external tool stores, job bundles,
+MusicBee data or snapshots to meet this threshold.
+
+Set `MBRC_CACHE_LIMIT_GIB` to a positive whole number in the worker
+environment and restart the listener to change the threshold. This is a
+pre-build check. A running build can exceed it. Allow headroom for the largest
+build and check the volume before a long test run.
 
 ## QUIC transport
 
@@ -104,7 +124,7 @@ usage externally. After sync or verification, the worker updates
 `history.json` while holding the lock. It retains the two newest recorded
 generations and two newest recorded jobs, plus the latest recorded successful
 job if older. Earlier installations, unrecorded directories, abandoned
-transfers and the Cargo cache remain outside automatic cleanup. A retention
+transfers remain outside automatic cleanup. A retention
 failure emits a warning and can leave files for manual cleanup.
 
 Stop the worker before manual cleanup and preserve the generation named

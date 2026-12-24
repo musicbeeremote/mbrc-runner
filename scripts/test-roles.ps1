@@ -19,6 +19,32 @@ try {
         $writable = ($roleRules[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData) -ne 0
         if ($writable -ne ($entry -in 'store','tools')) { throw "Unexpected write permission on $entry" }
     }
+    & {
+        $fake = @{}
+        foreach ($role in 'Builder','Broker') {
+            $arguments = if ($role -eq 'Builder') {
+                'quic-listen "127.0.0.1:44334" "{0}\builder\server" "{0}\store" --profile "{1}\profiles\plugin.ps1"' -f $data,$Install
+            } else {
+                'quic-broker "192.0.2.10:44333" "{0}\broker\external" "127.0.0.1:44334" "{0}\broker\client"' -f $data
+            }
+            $fake["MBRC-Runner-$role"] = [pscustomobject]@{
+                State='Running'
+                Actions=[pscustomobject]@{Execute="$Install\mbrc-runner.exe";Arguments=$arguments}
+                Principal=[pscustomobject]@{RunLevel='Limited'}
+            }
+        }
+        function Get-ScheduledTask($TaskPath,$TaskName) { $fake[$TaskName] }
+        function Start-ScheduledTask($InputObject) { $InputObject.State = 'Running' }
+        function Stop-ScheduledTask($InputObject) { $InputObject.State = 'Ready' }
+        $busy = [IO.File]::Open("$data\store\worker.lock",'CreateNew','Write','None')
+        $rejected = $false
+        try { & "$Install\scripts\setup.ps1" -Maintenance Pause } catch { $rejected = $true } finally { $busy.Dispose() }
+        if (!$rejected -or @($fake.Values | Where-Object State -ne Running).Count) { throw 'Active worker interrupted' }
+        & "$Install\scripts\setup.ps1" -Maintenance Pause
+        if (@($fake.Values | Where-Object State -ne Ready).Count) { throw 'Workers still running' }
+        & "$Install\scripts\setup.ps1" -Maintenance Resume
+        if (@($fake.Values | Where-Object State -ne Running).Count) { throw 'Workers not restarted' }
+    }
     $portable = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'portable test')
     New-Item -Path "$portable\MusicBee.exe" -ItemType File | Out-Null
     $first = & "$Install\mbrc-runner.exe" test-tracks $portable.FullName 2

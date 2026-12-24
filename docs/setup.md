@@ -135,9 +135,15 @@ Only accept trusted project code. A build runs with the worker's privileges,
 including access to its writable caches and identity. Use a separate VM for
 a different trust domain.
 
-[Verify the Windows download](release.md) before running setup. Stop any
-existing worker before upgrading. In 0.4.0 setup checks both executables before
-writing files. If either is busy, exit the tray and any foreground companion.
+[Verify the Windows download](release.md) before running setup. Exit the tray and any
+foreground companion. From 0.5.0 interactive setup can offer to pause the
+standard isolated Broker and Builder tasks. Both must be running with the
+expected limited roles and command lines. Setup requires exclusive access
+to the existing worker lock and refuses to pause if it finds an active job.
+It attempts to restart the Builder and then the Broker after replacement or
+when leaving the installer. Check `mbrc-runner doctor` after the upgrade.
+Silent upgrades, custom tasks and older installers need manual shutdown.
+
 Wait for builds to finish. For an isolated installation, run the following in
 elevated PowerShell, choose Retry and restart the tasks after setup completes.
 
@@ -347,12 +353,22 @@ for normal use.
 
 The icon opens a menu with player controls, listener state, pairing,
 revocation, logs, settings and exit. **Connect read-only library** uses
-the optional direct UNC share and drive letter configured in settings.
+the optional UNC path and drive letter configured in settings. Starting with
+0.5.0, `\\server\share\folder` maps the selected subfolder as the drive root.
+Use `\\server\share` to keep the original paths in an existing database.
+The network provider must accept the requested mapping.
 Enter a NAS account restricted to read-only by the file server. Windows
 prompts independently for this temporary mapping. The launcher never
 stores the NAS password. The tray makes no automatic network mapping.
 Disconnect the library before destructive tests and use a disposable
 local library containing only synthetic tracks.
+
+If the icon is missing, launch MBRC Desktop again to see the last startup step.
+The launcher also records that step in `%LOCALAPPDATA%\MBRC-Runner\startup.txt`
+without passwords, account names or paths. It describes the latest launch
+attempt. Use `mbrc-runner doctor` for live listener status. If Windows rejects
+a saved login the launcher removes that credential and prompts once for a
+replacement.
 
 **Settings** closes the current companion before editing the profile.
 **Exit** offers to stop the player and closes the managed listener.

@@ -1,0 +1,197 @@
+use crate::{
+    Tree,
+    stage::{self, Result},
+};
+use serde::{Deserialize, Serialize};
+use std::{fs, path::Path};
+
+const GIB: u64 = 1 << 30;
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Usage {
+    pub available_bytes: u64,
+    pub cargo_bytes: u64,
+    pub limit_bytes: u64,
+    pub reserve_bytes: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Shortage {
+    pub available_bytes: u64,
+    pub required_bytes: u64,
+}
+
+fn available(root: &Path) -> Result<u64> {
+    #[cfg(windows)]
+    {
+        Ok(mbrc_win32::available(root)?)
+    }
+    #[cfg(unix)]
+    {
+        let info = rustix::fs::statvfs(root)?;
+        Ok(info.f_bavail.saturating_mul(info.f_frsize))
+    }
+}
+
+fn size(path: &Path) -> Result<u64> {
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        other => other?,
+    };
+    let mut dirs = vec![path.to_owned()];
+    let mut total = 0u64;
+    while let Some(dir) = dirs.pop() {
+        stage::check(&dir, true)?;
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                dirs.push(path)
+            } else {
+                stage::check(&path, false)?;
+                total = total.saturating_add(entry.metadata()?.len());
+            }
+        }
+    }
+    Ok(total)
+}
+
+fn limit() -> Result<u64> {
+    match std::env::var("MBRC_CACHE_LIMIT_GIB") {
+        Ok(value) => value
+            .parse::<u64>()?
+            .checked_mul(GIB)
+            .filter(|v| *v > 0)
+            .ok_or_else(|| "invalid MBRC_CACHE_LIMIT_GIB".into()),
+        Err(std::env::VarError::NotPresent) => Ok(8 * GIB),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub fn inspect(root: &Path) -> Result<Usage> {
+    Ok(Usage {
+        available_bytes: available(root)?,
+        cargo_bytes: size(&root.join("cargo-cache"))?,
+        limit_bytes: limit()?,
+        reserve_bytes: if cfg!(windows) { 4 * GIB } else { 64 << 20 },
+    })
+}
+
+fn reclaim(root: &Path, usage: &Usage, required: u64) -> Result<()> {
+    if usage.cargo_bytes == 0
+        || (usage.cargo_bytes <= usage.limit_bytes && usage.available_bytes >= required)
+    {
+        return Ok(());
+    }
+    let cache = root.join("cargo-cache");
+    stage::check(&cache, true)?;
+    let mut profiles = vec![cache.clone()];
+    for entry in fs::read_dir(&cache)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            stage::check(&entry.path(), true)?;
+            profiles.push(entry.path());
+        }
+    }
+    let mut remaining = usage.cargo_bytes;
+    for base in profiles {
+        for profile in ["debug", "release"] {
+            let path = base.join(profile);
+            if !path.try_exists()? {
+                continue;
+            }
+            stage::check(&path, true)?;
+            let incremental = path.join("incremental");
+            let bytes = size(&incremental)?;
+            if bytes > 0 {
+                fs::remove_dir_all(&incremental)?;
+                remaining = remaining.saturating_sub(bytes);
+                eprintln!("Cleared {bytes} logical bytes of incremental build data");
+                if remaining <= usage.limit_bytes && available(root)? >= required {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    fs::remove_dir_all(cache)?;
+    eprintln!("Cleared {remaining} logical bytes of Cargo intermediates");
+    Ok(())
+}
+
+pub fn prepare(root: &Path, tree: &Tree, verify: bool) -> Result<Option<Shortage>> {
+    let bytes = tree
+        .values()
+        .map(|file| file.bytes.next_multiple_of(4096) + 4096)
+        .sum::<u64>();
+    let required_bytes = if verify {
+        let usage = inspect(root)?;
+        let required = usage.reserve_bytes + 2 * bytes;
+        reclaim(root, &usage, required)?;
+        required
+    } else {
+        bytes + (64 << 20)
+    };
+    let available_bytes = available(root)?;
+    Ok((available_bytes < required_bytes).then_some(Shortage {
+        available_bytes,
+        required_bytes,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn budget_and_pressure_only_remove_intermediates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for name in ["job-abc123", "snapshots", "cargo-cache", "tools"] {
+            fs::create_dir(root.join(name)).unwrap();
+            fs::write(root.join(name).join("data"), b"abc").unwrap();
+        }
+        let mut stats = inspect(root).unwrap();
+        assert_eq!(stats.cargo_bytes, 3);
+        stats.available_bytes = 10;
+        stats.limit_bytes = 3;
+        reclaim(root, &stats, 10).unwrap();
+        assert_eq!(size(&root.join("cargo-cache")).unwrap(), 3);
+        reclaim(root, &stats, 11).unwrap();
+        assert!(!root.join("cargo-cache").exists());
+        fs::create_dir(root.join("cargo-cache")).unwrap();
+        fs::write(root.join("cargo-cache/data"), b"abc").unwrap();
+        stats.limit_bytes = 2;
+        reclaim(root, &stats, 1).unwrap();
+        assert!(!root.join("cargo-cache").exists());
+        for name in ["job-abc123", "snapshots", "tools"] {
+            assert_eq!(size(&root.join(name)).unwrap(), 3);
+        }
+    }
+    #[test]
+    fn drops_incremental_state_before_dependencies() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let profile = root.join("cargo-cache/example-target/debug");
+        fs::create_dir_all(profile.join("incremental")).unwrap();
+        fs::write(profile.join("incremental/partial"), b"abc").unwrap();
+        fs::write(profile.join("dep"), b"keep").unwrap();
+        let mut stats = inspect(root).unwrap();
+        stats.limit_bytes = 4;
+        reclaim(root, &stats, 1).unwrap();
+        assert_eq!(fs::read(profile.join("dep")).unwrap(), b"keep");
+        assert!(!profile.join("incremental").exists());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn refuses_redirected_cache() {
+        let root = tempfile::tempdir().unwrap();
+        let external = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cargo-cache");
+        fs::create_dir(&cache).unwrap();
+        fs::write(external.path().join("keep"), "keep").unwrap();
+        std::os::unix::fs::symlink(external.path(), cache.join("linked")).unwrap();
+        assert!(prepare(root.path(), &Tree::new(), true).is_err());
+        assert!(external.path().join("keep").exists());
+    }
+}

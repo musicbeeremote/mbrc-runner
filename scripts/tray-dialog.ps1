@@ -93,7 +93,7 @@ function Show-Settings {
                 $portable = $fields.portable.Text.Trim().TrimEnd('\')
                 if ($portable -notmatch '^[A-Za-z]:\\' -or !(Test-Path -LiteralPath "$portable\MusicBee.exe" -PathType Leaf)) { throw 'Select the local folder containing MusicBee.exe.' }
                 $share = $fields.share.Text.Trim().TrimEnd('\')
-                if ($share -and $share -notmatch '^\\\\[^\\/:"<>|?*]+\\[^\\/:"<>|?*]+$') { throw 'Use a direct UNC share or leave it empty.' }
+                if ($share -and $share -notmatch '^\\\\(?![^\\]*@)[^\\/:"<>|?*\x00-\x1f]+(?<![. ])(\\[^\\/:"<>|?*\x00-\x1f]+(?<![. ]))+$') { throw 'Enter \\server\share or \\server\share\folder, or leave it empty.' }
                 $drive = $fields.drive.Text.Trim().ToUpperInvariant()
                 if ($drive -notmatch '^[A-Z]$') { throw 'Choose one drive letter.' }
                 $next = @{account=$account;address=$ip.IPAddressToString;portable=$portable;share=$share;drive=$drive;remember=$remember.Checked;startup=$startup.Checked}

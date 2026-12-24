@@ -88,6 +88,16 @@ to process identity. Investigate restarts against Windows events before calling
 them crashes. Compare warmed-up and final resource trends separately. A healthy
 exit alone cannot rule out memory leaks or failures between samples.
 
+### Automate lifecycle checks
+
+With 0.5.0 on both machines, use a running portable player and a disposable
+library. Close unrelated clients and attach the test clients first. Run
+`mbrc-runner cycles @desktop 20 > cycles.jsonl` to request 20 graceful restarts.
+The command accepts 1 through 100 cycles, checks API health before and after
+each restart and stops on a failure or unchanged process identity. Expect one
+baseline and one line per completed cycle. Inspect client recovery separately.
+The player stays open after a successful run.
+
 ### Plugin release evidence
 
 For [plugin robustness testing](https://github.com/musicbeeremote/mbrc-plugin/issues/366),
