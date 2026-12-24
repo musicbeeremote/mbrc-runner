@@ -20,6 +20,13 @@ if ((& "$root\mbrc-runner.exe" --version) -ne $version) { throw 'Version mismatc
 if ((Get-ItemProperty $registry).DisplayVersion -ne $version.Split(' ')[1]) { throw 'Registry mismatch' }
 & "$PSScriptRoot\test-plugin.ps1" -Installer "$root\scripts\install-plugin.ps1"
 foreach ($binary in 'mbrc-runner.exe', 'mbrc-tray.exe') {
+    $info = (Get-Item "$root\$binary").VersionInfo
+    $description = if ($binary -eq 'mbrc-tray.exe') { 'MBRC Desktop' } else { 'MusicBee Remote Runner' }
+    if ($info.FileDescription -ne $description -or $info.OriginalFilename -ne $binary -or
+        $info.ProductName -ne 'MusicBee Remote Runner' -or $info.CompanyName -ne 'MusicBee Remote' -or
+        $info.FileVersion -ne $version.Split(' ')[1] -or $info.ProductVersion -ne $info.FileVersion) {
+        throw "Unexpected version resource for $binary"
+    }
     $lock = [IO.File]::OpenRead("$root\$binary")
     try {
         $blocked = Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru

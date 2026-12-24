@@ -68,6 +68,25 @@ Function .onGUIEnd
   Call ResumeWorkers
 FunctionEnd
 
+Function OfferTrayExit
+  IfSilent done
+  IfFileExists "$INSTDIR\mbrc-tray.exe" 0 done
+  FindWindow $0 "MBRCTrayWindow" "MBRC Desktop"
+  StrCmp $0 0 done
+  MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Ask MBRC Desktop to exit for this upgrade? Confirm any MusicBee prompt. On v0.5.0 or earlier, choose Exit from the tray menu manually." IDNO done
+  SendMessage $0 0x0010 0 0 /TIMEOUT=2000
+  StrCpy $1 60
+  wait_tray:
+    Sleep 250
+    IsWindow $0 running
+    Sleep 500
+    Return
+  running:
+    IntOp $1 $1 - 1
+    IntCmp $1 0 done done wait_tray
+  done:
+FunctionEnd
+
 Function OfferPause
   IfSilent done
   IfFileExists "$INSTDIR\mbrc-runner.exe" 0 done
@@ -106,6 +125,7 @@ FunctionEnd
 
 Section "Runner"
   SectionIn RO
+  Call OfferTrayExit
   !insertmacro CheckIdle "mbrc-tray.exe"
   Call OfferPause
   !insertmacro CheckIdle "mbrc-runner.exe"
