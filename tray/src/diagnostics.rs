@@ -39,15 +39,15 @@ pub fn report(private: &Path) -> String {
                     settings.startup, settings.remember
                 )
             }
-            Err(_) => "Invalid settings. Open Desktop settings.".into(),
+            Err(_) => "Invalid settings. Open Tray settings.".into(),
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            "No settings saved. Open Desktop settings.".into()
+            "No settings saved. Open Tray settings.".into()
         }
         Err(_) => "Cannot read desktop settings.".into(),
     };
     format!(
-        "MBRC Desktop {}\nLauncher: {}\n{}\nLast startup step: {}\n\nRun mbrc-runner doctor on Linux to check the listener.",
+        "MusicBee Remote Runner Tray {}\nLauncher: {}\n{}\nLast startup step: {}\n\nRun mbrc-runner doctor on Linux to check the listener.",
         env!("CARGO_PKG_VERSION"),
         launcher(private),
         settings,

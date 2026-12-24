@@ -28,7 +28,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_FINISHPAGE_RUN_TEXT "Open guided QUIC setup"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchSetup
 !define MUI_FINISHPAGE_SHOWREADME
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "Open Desktop settings"
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Open Tray settings"
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION LaunchDesktop
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishOptions
@@ -71,9 +71,12 @@ FunctionEnd
 Function OfferTrayExit
   IfSilent done
   IfFileExists "$INSTDIR\mbrc-tray.exe" 0 done
-  FindWindow $0 "MBRCTrayWindow" "MBRC Desktop"
+  FindWindow $0 "MBRCTrayWindow" "MusicBee Remote Runner Tray"
+  ${If} $0 == 0
+    FindWindow $0 "MBRCTrayWindow" "MBRC Desktop"
+  ${EndIf}
   StrCmp $0 0 done
-  MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Ask MBRC Desktop to exit for this upgrade? Confirm any MusicBee prompt. On v0.5.0 or earlier, choose Exit from the tray menu manually." IDNO done
+  MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Ask MusicBee Remote Runner Tray to exit for this upgrade? Confirm any MusicBee prompt. On v0.5.0 or earlier, choose Exit from the tray menu manually." IDNO done
   SendMessage $0 0x0010 0 0 /TIMEOUT=2000
   StrCpy $1 60
   wait_tray:
@@ -115,7 +118,7 @@ FunctionEnd
   retry_${File}:
   System::Call 'kernel32::CreateFileW(w "$INSTDIR\${File}", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r0'
   ${If} $0 == -1
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${File} is in use or cannot be updated. Exit MBRC Desktop and close the old desktop listener. Wait for builds to finish, then stop the MBRC-Runner-Broker and MBRC-Runner-Builder tasks. Restart them after setup." /SD IDCANCEL IDRETRY retry_${File}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${File} is in use or cannot be updated. Exit MusicBee Remote Runner Tray and close the old desktop listener. Wait for builds to finish, then stop the MBRC-Runner-Broker and MBRC-Runner-Builder tasks. Restart them after setup." /SD IDCANCEL IDRETRY retry_${File}
     SetErrorLevel 32
     Abort
   ${EndIf}
@@ -164,18 +167,23 @@ Section "Runner"
   Call ResumeWorkers
 SectionEnd
 
-Section "Desktop tray" Tray
+Section "Runner tray" Tray
   SetShellVarContext all
   SetOutPath "$INSTDIR"
   File "${SOURCE}\mbrc-tray.exe"
   SetOutPath "$INSTDIR\scripts"
   File "${SOURCE}\scripts\tray-dialog.ps1"
   SetOutPath "$INSTDIR"
-  CreateDirectory "$SMPROGRAMS\MBRC Desktop"
-  CreateShortcut "$SMPROGRAMS\MBRC Desktop\MBRC Desktop.lnk" "$INSTDIR\mbrc-tray.exe"
-  CreateShortcut "$SMPROGRAMS\MBRC Desktop\Desktop settings.lnk" "$INSTDIR\mbrc-tray.exe" "--setup"
-  CreateShortcut "$SMPROGRAMS\MBRC Desktop\Desktop diagnostics.lnk" "$INSTDIR\mbrc-tray.exe" "--diagnose"
-  CreateShortcut "$SMPROGRAMS\MBRC Desktop\Remove my desktop settings.lnk" "$INSTDIR\mbrc-tray.exe" "--remove"
+  Delete "$SMPROGRAMS\MBRC Desktop\MBRC Desktop.lnk"
+  Delete "$SMPROGRAMS\MBRC Desktop\Desktop settings.lnk"
+  Delete "$SMPROGRAMS\MBRC Desktop\Desktop diagnostics.lnk"
+  Delete "$SMPROGRAMS\MBRC Desktop\Remove my desktop settings.lnk"
+  RMDir "$SMPROGRAMS\MBRC Desktop"
+  CreateDirectory "$SMPROGRAMS\MusicBee Remote Runner"
+  CreateShortcut "$SMPROGRAMS\MusicBee Remote Runner\MusicBee Remote Runner Tray.lnk" "$INSTDIR\mbrc-tray.exe"
+  CreateShortcut "$SMPROGRAMS\MusicBee Remote Runner\Tray settings.lnk" "$INSTDIR\mbrc-tray.exe" "--setup"
+  CreateShortcut "$SMPROGRAMS\MusicBee Remote Runner\Tray diagnostics.lnk" "$INSTDIR\mbrc-tray.exe" "--diagnose"
+  CreateShortcut "$SMPROGRAMS\MusicBee Remote Runner\Remove my tray settings.lnk" "$INSTDIR\mbrc-tray.exe" "--remove"
 SectionEnd
 
 Function FinishOptions
@@ -187,7 +195,7 @@ FunctionEnd
 Function LaunchDesktop
   ${If} ${SectionIsSelected} ${Tray}
     SetShellVarContext all
-    Exec '"$WINDIR\explorer.exe" "$SMPROGRAMS\MBRC Desktop\Desktop settings.lnk"'
+    Exec '"$WINDIR\explorer.exe" "$SMPROGRAMS\MusicBee Remote Runner\Tray settings.lnk"'
   ${EndIf}
 FunctionEnd
 
@@ -199,14 +207,14 @@ Section "Uninstall"
   ClearErrors
   Delete "$INSTDIR\mbrc-tray.exe"
   IfErrors 0 trayRemoved
-    MessageBox MB_ICONSTOP "Exit MBRC Desktop before uninstalling." /SD IDOK
+    MessageBox MB_ICONSTOP "Exit MusicBee Remote Runner Tray before uninstalling." /SD IDOK
     Abort
   trayRemoved:
-  Delete "$SMPROGRAMS\MBRC Desktop\MBRC Desktop.lnk"
-  Delete "$SMPROGRAMS\MBRC Desktop\Desktop settings.lnk"
-  Delete "$SMPROGRAMS\MBRC Desktop\Desktop diagnostics.lnk"
-  Delete "$SMPROGRAMS\MBRC Desktop\Remove my desktop settings.lnk"
-  RMDir "$SMPROGRAMS\MBRC Desktop"
+  Delete "$SMPROGRAMS\MusicBee Remote Runner\MusicBee Remote Runner Tray.lnk"
+  Delete "$SMPROGRAMS\MusicBee Remote Runner\Tray settings.lnk"
+  Delete "$SMPROGRAMS\MusicBee Remote Runner\Tray diagnostics.lnk"
+  Delete "$SMPROGRAMS\MusicBee Remote Runner\Remove my tray settings.lnk"
+  RMDir "$SMPROGRAMS\MusicBee Remote Runner"
   Delete "$INSTDIR\scripts\tray-dialog.ps1"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MBRC Desktop"
   SetRegView 64
