@@ -87,7 +87,21 @@ pub fn run() -> Result<u8> {
         return ui::run(tray);
     }
     let path = private.join("tray.json");
-    let _lock = exclusive(&private, "tray-launcher.lock")?;
+    let stage = private.join("startup.txt");
+    let _lock = exclusive(&private, "tray-launcher.lock").map_err(|error| {
+        let status = fs::File::open(&stage)
+            .and_then(|f| {
+                let mut line = String::new();
+                f.take(160).read_to_string(&mut line)?;
+                Ok(line)
+            })
+            .unwrap_or_default();
+        format!("{error} Last startup step: {status}")
+    })?;
+    let progress = |step: &str| {
+        let _ = fs::write(&stage, step);
+    };
+    progress("Reading desktop settings");
     if args == ["--remove"] {
         if path.is_file() {
             let settings = Settings::parse(&fs::read(&path)?)?;
@@ -107,6 +121,7 @@ pub fn run() -> Result<u8> {
     loop {
         if setup {
             let previous = fs::read(&path).ok().and_then(|b| Settings::parse(&b).ok());
+            progress("Waiting for Desktop settings. Check Alt+Tab.");
             script("Settings")?;
             if !path.exists() {
                 return Ok(0);
@@ -119,10 +134,10 @@ pub fn run() -> Result<u8> {
             }
         }
         let settings = Settings::parse(&fs::read(&path)?)?;
-        match native::launch(&settings)? {
+        match native::launch(&settings,&progress)? {
             code if code == u32::from(RECONFIGURE) => setup = true,
             0 => return Ok(0),
-            _ => return Ok(1),
+            code => return Err(format!("Desktop companion exited with code {code}. Check the limited account and desktop log.").into()),
         }
     }
 }

@@ -1,4 +1,4 @@
-param([switch]$Doctor)
+param([switch]$Doctor, [ValidateSet('Pause','Resume')][string]$Maintenance)
 $ErrorActionPreference = 'Stop'
 $install = Split-Path $PSScriptRoot
 $runner = Join-Path $install 'mbrc-runner.exe'
@@ -6,6 +6,58 @@ $data = Join-Path $env:ProgramData 'MBRC-Runner'
 $profilePath = Join-Path $install 'profiles\plugin.ps1'
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use administrator PowerShell' }
+
+if ($Maintenance) {
+    $runner = Join-Path $env:ProgramFiles 'MusicBee Remote Runner\mbrc-runner.exe'
+    $store = Join-Path $data 'store'
+    $tasks = @{}
+    foreach ($role in 'Builder','Broker') {
+        $task = Get-ScheduledTask -TaskPath '\' -TaskName "MBRC-Runner-$role"
+        $action = @($task.Actions)
+        if ($action.Count -ne 1 -or $action[0].Execute -ne $runner -or $task.Principal.RunLevel -ne 'Limited') { throw 'Unexpected worker task' }
+        $arguments = $action[0].Arguments
+        if ($role -eq 'Builder') {
+            $expected = 'quic-listen "127.0.0.1:44334" "{0}\builder\server" "{0}\store" --profile "{1}\profiles\plugin.ps1"' -f $data,(Split-Path $runner)
+            if ($arguments -ne $expected) { throw 'Unexpected builder configuration' }
+        } else {
+            if ($arguments -notmatch '^quic-broker "([0-9.]+):44333" ') { throw 'Unexpected broker endpoint' }
+            $expected = 'quic-broker "{0}:44333" "{1}\broker\external" "127.0.0.1:44334" "{1}\broker\client"' -f $Matches[1],$data
+            if ($arguments -ne $expected) { throw 'Unexpected broker configuration' }
+        }
+        $tasks[$role] = $task
+    }
+    function Wait-State($Role,$State) {
+        for ($i=0; $i -lt 30; $i++) {
+            if ((Get-ScheduledTask -TaskPath '\' -TaskName "MBRC-Runner-$Role").State -eq $State) { return }
+            Start-Sleep -Milliseconds 250
+        }
+        throw "Task $Role did not reach $State"
+    }
+    if ($Maintenance -eq 'Resume') {
+        foreach ($role in 'Builder','Broker') {
+            if ($tasks[$role].State -eq 'Ready') { Start-ScheduledTask -InputObject $tasks[$role] }
+            Wait-State $role Running
+        }
+        return
+    }
+    if ($tasks.Builder.State -ne 'Running' -or $tasks.Broker.State -ne 'Running') { throw 'Expected two running tasks' }
+    $lock = [IO.File]::Open("$store\worker.lock",'Open','Read','None')
+    $stopped = @()
+    try {
+        if (Get-ChildItem -LiteralPath $store -Filter 'running-job-*') { throw 'Active job marker' }
+        foreach ($role in 'Broker','Builder') {
+            Stop-ScheduledTask -InputObject $tasks[$role]
+            $stopped += $role
+            Wait-State $role Ready
+        }
+    } catch {
+        foreach ($role in 'Builder','Broker') {
+            if ($role -in $stopped) { Start-ScheduledTask -InputObject $tasks[$role] -ErrorAction Continue }
+        }
+        throw
+    } finally { $lock.Dispose() }
+    return
+}
 
 function Show-Checks {
     & $runner --version

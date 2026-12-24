@@ -195,7 +195,11 @@ impl Drop for Process {
     }
 }
 
-pub fn launch(s: &Settings) -> Result<u32> {
+pub fn launch(s: &Settings, progress: &dyn Fn(&str)) -> Result<u32> {
+    launch_session(s, progress, s.remember)
+}
+
+fn launch_session(s: &Settings, progress: &dyn Fn(&str), use_saved: bool) -> Result<u32> {
     if username()?.eq_ignore_ascii_case(&s.account) {
         return Err("Choose a separate limited test account.".into());
     }
@@ -211,7 +215,8 @@ pub fn launch(s: &Settings) -> Result<u32> {
         ..Default::default()
     };
     let mut process = PROCESS_INFORMATION::default();
-    let saved = if s.remember {
+    progress("Checking saved Windows login");
+    let saved = if use_saved {
         read_saved(&s.account)?
     } else {
         None
@@ -219,8 +224,12 @@ pub fn launch(s: &Settings) -> Result<u32> {
     let reused = saved.is_some();
     let mut password = match saved {
         Some(p) => p,
-        None => prompt(&s.account)?,
+        None => {
+            progress("Waiting for Windows password. Check Alt+Tab.");
+            prompt(&s.account)?
+        }
     };
+    progress("Starting limited account. Check Windows Secondary Logon.");
     let ok = unsafe {
         CreateProcessWithLogonW(
             wide(&s.account).as_ptr(),
@@ -240,9 +249,12 @@ pub fn launch(s: &Settings) -> Result<u32> {
         let error = io::Error::last_os_error();
         if reused && error.raw_os_error() == Some(ERROR_LOGON_FAILURE as i32) {
             forget(&s.account)?;
+            drop(password);
+            return launch_session(s, progress, false);
         }
         return Err(error.into());
     }
+    progress("Limited process started. Check the hidden icons or desktop prompts.");
     let handle = Process(process.hProcess);
     unsafe {
         CloseHandle(process.hThread);

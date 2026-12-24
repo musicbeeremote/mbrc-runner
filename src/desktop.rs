@@ -83,6 +83,11 @@ fn perform(destination: &str, args: &[OsString]) -> Result<Reply> {
     Ok(reply)
 }
 
+pub fn restart(destination: &str) -> Result<()> {
+    perform(destination, &["restart".into()])?;
+    Ok(())
+}
+
 pub fn metrics(destination: &str) -> Result<crate::monitor::Sample> {
     let reply = perform(destination, &["metrics".into()])?;
     Ok(serde_json::from_str(&reply.message)?)

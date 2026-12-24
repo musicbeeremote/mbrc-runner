@@ -1,5 +1,5 @@
 use crate::{
-    Tree, bundle, files, lifecycle, resolve,
+    Tree, bundle, cache, files, lifecycle, resolve,
     stage::{self, Report, Result},
     verify,
 };
@@ -55,9 +55,24 @@ struct Fetch {
     fetch: String,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CacheQuery {
+    version: u8,
+    cache: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TransferReply {
+    Needed(Vec<bool>),
+    Shortage(cache::Shortage),
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Request {
+    Cache(CacheQuery),
     Fetch(Fetch),
     Probe(Probe),
     Sync(Sync),
@@ -162,6 +177,19 @@ fn serve(
             );
         }
         Request::Probe(_) => return Err("invalid check".into()),
+        Request::Cache(CacheQuery {
+            version: 6,
+            cache: true,
+        }) => {
+            stage::check(root, true)?;
+            let _guard = if root.join("worker.lock").try_exists()? {
+                Some(lock_worker(root)?)
+            } else {
+                None
+            };
+            return send(&mut output, &cache::inspect(root)?);
+        }
+        Request::Cache(_) => return Err("invalid cache query".into()),
         Request::Fetch(request) => {
             if request.version != 5 || profile.is_none() {
                 return Err("fetch unavailable".into());
@@ -204,6 +232,9 @@ fn serve(
         input.read_exact(&mut digest)?;
         needed.push(!current.as_ref().is_some_and(|m| m.matches(name, &digest)));
         hashes.push(digest);
+    }
+    if let Some(shortage) = cache::prepare(root, &request.tree, request.verify)? {
+        return send(&mut output, &shortage);
     }
     send(&mut output, &needed)?;
     let mut entries = needed.into_iter().zip(hashes);
@@ -267,7 +298,16 @@ fn transfer(
         output.write_all(&Sha256::digest(blobs.read(file)?))?;
     }
     output.flush()?;
-    let needed: Vec<bool> = receive(&mut input)?;
+    let needed = match receive(&mut input)? {
+        TransferReply::Needed(needed) => needed,
+        TransferReply::Shortage(s) => {
+            return Err(format!(
+                "worker disk space insufficient ({} bytes available, {} required)",
+                s.available_bytes, s.required_bytes
+            )
+            .into());
+        }
+    };
     if needed.len() != request.tree.len() {
         return Err("invalid worker response".into());
     }
@@ -309,6 +349,23 @@ pub fn probe(alias: &str) -> Result<Status> {
         return Err("unsupported check protocol".into());
     }
     Ok(status)
+}
+
+pub fn cache_status(alias: &str) -> Result<()> {
+    let endpoint = crate::client::Role::Build.resolve(alias)?;
+    let usage: cache::Usage = exchange(endpoint, |mut input, mut output| {
+        send(
+            &mut output,
+            &CacheQuery {
+                version: 6,
+                cache: true,
+            },
+        )?;
+        drop(output);
+        receive(&mut input)
+    })?;
+    println!("{}", serde_json::to_string_pretty(&usage)?);
+    Ok(())
 }
 
 pub fn check(alias: &str) -> Result<()> {
@@ -367,6 +424,30 @@ mod tests {
         json!({"version":1,"target":"a".repeat(40),"tree":{"data":{"oid":"b".repeat(40),"bytes":3,"executable":false}}})
     }
 
+    #[test]
+    fn cache_queries_are_read_only() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cargo-cache");
+        std::fs::create_dir(&cache).unwrap();
+        std::fs::write(cache.join("data"), "test").unwrap();
+        let mut reply = vec![];
+        serve(
+            root.path(),
+            None,
+            frame(json!({"version":6,"cache":true})).as_slice(),
+            &mut reply,
+        )
+        .unwrap();
+        let usage: cache::Usage = receive(&mut reply.as_slice()).unwrap();
+        assert_eq!(usage.cargo_bytes, 4);
+        for query in [
+            json!({"version":6,"cache":true,"delete":true}),
+            json!({"version":5,"cache":true}),
+        ] {
+            assert!(serve(root.path(), None, frame(query).as_slice(), io::sink()).is_err());
+        }
+        assert!(cache.join("data").exists());
+    }
     fn frame(value: serde_json::Value) -> Vec<u8> {
         let mut bytes = Vec::new();
         send(&mut bytes, &value).unwrap();
