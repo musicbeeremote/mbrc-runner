@@ -96,7 +96,7 @@ fn reclaim(root: &Path, usage: &Usage, required: u64) -> Result<()> {
     }
     let mut remaining = usage.cargo_bytes;
     for base in profiles {
-        for profile in ["debug", "release"] {
+        for profile in ["debug", "release", "plugin"] {
             let path = base.join(profile);
             let incremental = path.join("incremental");
             if stage::check(&path, true).is_err() || stage::check(&incremental, true).is_err() {
@@ -176,15 +176,18 @@ mod tests {
     fn drops_incremental_state_before_dependencies() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        let profile = root.join("cargo-cache/example-target/debug");
-        fs::create_dir_all(profile.join("incremental")).unwrap();
-        fs::write(profile.join("incremental/partial"), b"abc").unwrap();
-        fs::write(profile.join("dep"), b"keep").unwrap();
-        let mut stats = inspect(root).unwrap();
-        stats.limit_bytes = 4;
-        reclaim(root, &stats, 1).unwrap();
-        assert_eq!(fs::read(profile.join("dep")).unwrap(), b"keep");
-        assert!(!profile.join("incremental").exists());
+        for name in ["debug", "release", "plugin"] {
+            let profile = root.join("cargo-cache/i686-pc-windows-msvc").join(name);
+            fs::create_dir_all(profile.join("incremental")).unwrap();
+            fs::write(profile.join("incremental/partial"), b"abc").unwrap();
+            fs::write(profile.join("dep"), b"keep").unwrap();
+            let mut stats = inspect(root).unwrap();
+            stats.limit_bytes = 4;
+            reclaim(root, &stats, 1).unwrap();
+            assert_eq!(fs::read(profile.join("dep")).unwrap(), b"keep");
+            assert!(!profile.join("incremental").exists());
+            fs::remove_dir_all(profile).unwrap();
+        }
     }
     #[cfg(unix)]
     #[test]

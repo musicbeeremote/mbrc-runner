@@ -39,8 +39,8 @@ rounding each file to 4 KiB and allowing another 4 KiB per entry. Sync reserves
 on Unix. The plugin profile checks the Windows reserve again before building.
 
 Verification checks `cargo-cache` under the worker lock. Above 8 GiB or
-when available space falls short, it removes debug and release incremental
-state first, including target-specific profiles. If necessary it clears
+when available space falls short, it removes incremental state for the debug, release
+and plugin profiles first, including target-specific builds. If necessary it clears
 the remaining Cargo intermediates. It checks free space again and refuses
 the transfer if the estimate still does not fit. Links inside the cache count
 as zero bytes and are never followed. A redirected `cargo-cache` root fails
@@ -133,12 +133,18 @@ in `pending.json` before writing their contents. The next sync or verification
 recovers under the same lock. It removes only the tracked unpublished snapshot,
 keeps the generation named by `current.json` and records interrupted builds
 without granting them successful status. An already recorded success remains
-available for fetch. If recovery fails during verification, the worker applies
-the cache limits and retries once, since a full disk can block the history
-update. If the tracked snapshot no longer exists, the worker clears the journal
+available for fetch. If recovery encounters a full disk or exhausted quota during
+verification, the worker applies cache limits and retries once. Malformed
+journals and permission errors fail without reclaiming the cache. If the tracked snapshot no longer exists, the worker clears the journal
 and records any interrupted build. A journal that conflicts with a recorded
 snapshot still on disk fails the request. Inspect the worker store before
 retrying.
+
+A missing generation named by a valid pointer triggers a full upload. If
+the first transfer stopped before writing a pointer or journal, the worker
+can also start fresh when only plain snapshot directories with generated
+names remain. It leaves those untracked directories for manual review.
+Malformed pointers and unexpected entries in a pointerless store fail closed.
 
 History is saved before old directories are deleted. A directory that cannot
 be deleted emits a warning, stays in the history and is retried after the next

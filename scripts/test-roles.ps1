@@ -36,6 +36,16 @@ try {
         function Get-ScheduledTask($TaskPath,$TaskName) { $fake[$TaskName] }
         function Start-ScheduledTask($InputObject) { $InputObject.State = 'Running' }
         function Stop-ScheduledTask($InputObject) { $InputObject.State = 'Ready' }
+        $simulation = @{polls=0;mode='healthy'}
+        function Start-Sleep($Seconds,$Milliseconds) {}
+        function Get-Process($Id) { [pscustomobject]@{Path="$Install\mbrc-runner.exe"} }
+        function Get-NetUDPEndpoint($LocalAddress,$LocalPort,$ErrorAction) {
+            $simulation.polls++
+            if ($simulation.mode -eq 'stopped') { $fake['MBRC-Runner-Builder'].State = 'Ready' }
+            if ($simulation.mode -eq 'missing') { return }
+            if ($simulation.mode -eq 'restarted' -and $simulation.polls -gt 2) { $LocalPort++ }
+            [pscustomobject]@{OwningProcess=$LocalPort}
+        }
         $busy = [IO.File]::Open("$data\store\worker.lock",'CreateNew','Write','None')
         $rejected = $false
         try { & "$Install\scripts\setup.ps1" -Maintenance Pause } catch { $rejected = $true } finally { $busy.Dispose() }
@@ -45,7 +55,14 @@ try {
         $stale.Delete()
         if (@($fake.Values | Where-Object State -ne Ready).Count) { throw 'Workers still running' }
         & "$Install\scripts\setup.ps1" -Maintenance Resume
-        if (@($fake.Values | Where-Object State -ne Running).Count) { throw 'Workers not restarted' }
+        if (@($fake.Values | Where-Object State -ne Running).Count -or $simulation.polls -lt 10) { throw 'Workers not verified' }
+        foreach ($mode in 'stopped','missing','restarted') {
+            $simulation.mode = $mode
+            $simulation.polls = 0
+            $rejected = $false
+            try { & "$Install\scripts\setup.ps1" -Maintenance Resume } catch { $rejected = $true }
+            if (!$rejected) { throw "Accepted unhealthy worker state $mode" }
+        }
     }
     $portable = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'portable test')
     New-Item -Path "$portable\MusicBee.exe" -ItemType File | Out-Null
