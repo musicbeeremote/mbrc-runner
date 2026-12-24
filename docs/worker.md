@@ -33,6 +33,18 @@ available disk bytes, logical Cargo cache size, the cleanup threshold and
 the build reserve. This command never requests deletion. Logical file lengths
 can differ from allocated disk space, especially for hard links.
 
+To free space immediately, run `mbrc-runner cache @build --clean` once the
+builder is idle. This explicitly deletes all intermediates in the worker's
+`cargo-cache`, even below the configured limit. The next verification rebuilds
+them. The command returns `before` and `after` reports. Compare
+`available_bytes` to see the change in free space. A missing cache is harmless.
+
+Only the paired build client can request cleanup on a verification worker.
+The worker uses the same exclusive lock as sync, fetch and verification.
+If busy, it rejects the request. Retry after the operation completes.
+The request uses protocol 7 and accepts no paths. The read-only query uses
+protocol 6. If a connection drops during cleanup, check the cache again.
+
 Before accepting file content the worker estimates the full snapshot size,
 rounding each file to 4 KiB and allowing another 4 KiB per entry. Sync reserves
 64 MiB more. Verification allows two copies plus 4 GiB on Windows or 64 MiB

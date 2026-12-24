@@ -62,6 +62,13 @@ struct CacheQuery {
     cache: bool,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CleanCache {
+    version: u8,
+    clean_cache: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum TransferReply {
@@ -73,6 +80,7 @@ enum TransferReply {
 #[serde(untagged)]
 enum Request {
     Cache(CacheQuery),
+    CleanCache(CleanCache),
     Fetch(Fetch),
     Probe(Probe),
     Sync(Sync),
@@ -210,6 +218,22 @@ pub(crate) fn serve(
             return send(&mut output, &cache::inspect(root)?);
         }
         Request::Cache(_) => return Err("invalid cache query".into()),
+        Request::CleanCache(CleanCache {
+            version: 7,
+            clean_cache: true,
+        }) if profile.is_some() => {
+            if input.read(&mut [0])? != 0 {
+                return Err("unexpected cleanup payload".into());
+            }
+            stage::check_ancestors(root)?;
+            stage::check(root, true)?;
+            let _guard = lock_worker(root)?;
+            let report = cache::clean(root)?;
+            return send(&mut output, &report);
+        }
+        Request::CleanCache(_) => {
+            return Err("cache cleanup requires a verification worker and protocol 7".into());
+        }
         Request::Fetch(request) => {
             if request.version != 5 || profile.is_none() {
                 return Err("fetch unavailable".into());
@@ -397,6 +421,23 @@ pub fn cache_status(alias: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn clean_cache(alias: &str) -> Result<()> {
+    let endpoint = crate::client::Role::Build.resolve(alias)?;
+    let report: cache::Cleanup = exchange(endpoint, |mut input, mut output| {
+        send(
+            &mut output,
+            &CleanCache {
+                version: 7,
+                clean_cache: true,
+            },
+        )?;
+        drop(output);
+        receive(&mut input)
+    })?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
 pub fn check(alias: &str) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(&probe(alias)?)?);
     Ok(())
@@ -568,6 +609,53 @@ mod tests {
         std::fs::write(store.join("current.json"), b"{").unwrap();
         assert!(stage::worker_current(&store).is_err());
         assert_eq!(std::fs::read(store.join("unrelated")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn cleanup_requires_exclusive_verification_access_and_an_exact_request() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let cache = root.join("cargo-cache");
+        std::fs::create_dir_all(cache.join("debug")).unwrap();
+        std::fs::write(cache.join("debug/object"), b"abc").unwrap();
+        let preserved = [
+            "history.json",
+            "pending.json",
+            "job-abc123/file",
+            "snapshots/current.json",
+            "tools/file",
+        ];
+        for path in preserved {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"keep").unwrap();
+        }
+        let profile = Some(Path::new("profile"));
+        let clean = frame(json!({"version":7,"clean_cache":true}));
+        assert!(serve(root, None, clean.as_slice(), io::sink()).is_err());
+        for invalid in [
+            frame(json!({"version":6,"clean_cache":true})),
+            frame(json!({"version":7,"clean_cache":false})),
+            frame(json!({"version":7,"clean_cache":true,"path":"tools"})),
+            [clean.as_slice(), b"extra"].concat(),
+        ] {
+            assert!(serve(root, profile, invalid.as_slice(), io::sink()).is_err());
+        }
+        let guard = lock_worker(root).unwrap();
+        assert!(serve(root, profile, clean.as_slice(), io::sink()).is_err());
+        assert_eq!(std::fs::read(cache.join("debug/object")).unwrap(), b"abc");
+        drop(guard);
+        for expected in [3, 0] {
+            let mut output = vec![];
+            serve(root, profile, clean.as_slice(), &mut output).unwrap();
+            let report: cache::Cleanup = receive(&mut output.as_slice()).unwrap();
+            assert_eq!(report.before.cargo_bytes, expected);
+            assert_eq!(report.after.cargo_bytes, 0);
+            assert!(!cache.exists());
+        }
+        for path in preserved {
+            assert_eq!(std::fs::read(root.join(path)).unwrap(), b"keep");
+        }
     }
 
     #[test]
