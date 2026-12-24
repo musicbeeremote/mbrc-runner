@@ -57,7 +57,7 @@ function Show-Settings {
         $ip = if ($addresses.Count -eq 1) { $addresses[0].IPAddressToString } else { '' }
         [pscustomobject]@{account='mbrc-agent';address=$ip;portable='';share='';drive='Z';remember=$false;startup=$true}
     }
-    $form = New-Dialog 'MBRC Desktop settings' 434
+    $form = New-Dialog 'MusicBee Remote Runner Tray settings' 434
     try {
         $null = Add-Field $form Label 'Run MusicBee and QUIC in a separate limited Windows account.' 24 20 512 30
         $fields = @{}
@@ -106,7 +106,7 @@ function Show-Settings {
                 }
                 return
             } catch {
-                [Windows.Forms.MessageBox]::Show($_.Exception.Message,'MBRC Desktop') | Out-Null
+                [Windows.Forms.MessageBox]::Show($_.Exception.Message,'MusicBee Remote Runner Tray') | Out-Null
             }
         }
         exit 2
@@ -168,7 +168,7 @@ switch ($Action) {
     'Test' { Show-Settings }
     'Pair' { Show-Pairing }
     'Log' {
-        $form = New-Dialog 'MBRC Desktop log' 420
+        $form = New-Dialog 'MusicBee Remote Runner Tray log' 420
         try {
             $log = Get-Content -LiteralPath "$private\desktop.log" -Tail 120 -ErrorAction SilentlyContinue
             $box = Add-Field $form TextBox ($log -join "`r`n") 12 12 536 396

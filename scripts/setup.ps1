@@ -122,7 +122,7 @@ function Get-NextStep {
     if (!(Test-Path "$data\broker\external\peer.der") -or !(Get-NetFirewallRule -Name 'MBRC-Runner-Broker' -ErrorAction SilentlyContinue)) { return 'workers' }
     if (Test-Path "$install\mbrc-tray.exe") {
         if (!(Get-NetFirewallRule -Name 'MBRC-Runner-Desktop' -ErrorAction SilentlyContinue)) { return 'desktop' }
-        Write-Host 'Open MBRC Desktop from the Start menu without elevation.'
+        Write-Host 'Open MusicBee Remote Runner Tray from the Start menu without elevation.'
     }
     Write-Host 'Run mbrc-runner doctor on Linux to test the saved connections.'
     return 'quit'
@@ -174,7 +174,7 @@ if ((Get-NetConnectionProfile -InterfaceIndex $interface.InterfaceIndex).Network
 if ($mode -eq 'desktop') {
     if ((Read-Host "Allow only $client to reach $runner at ${local}:44335 UDP? Type allow") -ne 'allow') { return }
     Add-Endpoint Desktop 44335
-    if (Test-Path "$install\mbrc-tray.exe") { Write-Host 'Open MBRC Desktop from the Start menu without elevation.' }
+    if (Test-Path "$install\mbrc-tray.exe") { Write-Host 'Open MusicBee Remote Runner Tray from the Start menu without elevation.' }
     else { Write-Host 'Run scripts\start-desktop.ps1 in the limited desktop session.' }
     return
 }

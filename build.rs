@@ -7,7 +7,7 @@ fn main() -> std::io::Result<()> {
     let name = env!("CARGO_PKG_NAME");
     let description = match name {
         "mbrc-runner" => "MusicBee Remote Runner",
-        "mbrc-tray" => "MBRC Desktop",
+        "mbrc-tray" => "MusicBee Remote Runner Tray",
         _ => unreachable!(),
     };
     winresource::WindowsResource::new()

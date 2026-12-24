@@ -102,7 +102,7 @@ impl Tray {
             let window = CreateWindowExW(
                 0,
                 class.lpszClassName,
-                w!("MBRC Desktop"),
+                w!("MusicBee Remote Runner Tray"),
                 0,
                 0,
                 0,
@@ -143,7 +143,7 @@ impl Tray {
             hIcon: self.icon,
             ..Default::default()
         };
-        let tip = wide("MBRC Desktop");
+        let tip = wide("MusicBee Remote Runner Tray");
         data.szTip[..tip.len()].copy_from_slice(&tip);
         unsafe { Shell_NotifyIconW(op, &data) != 0 }
     }

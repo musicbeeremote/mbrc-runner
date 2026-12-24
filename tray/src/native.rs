@@ -30,7 +30,7 @@ pub fn alert(message: &str) {
         MessageBoxW(
             null_mut(),
             wide(message).as_ptr(),
-            w!("MBRC Desktop"),
+            w!("MusicBee Remote Runner Tray"),
             MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND,
         );
     }
@@ -41,7 +41,7 @@ pub fn confirm(message: &str) -> bool {
         MessageBoxW(
             null_mut(),
             wide(message).as_ptr(),
-            w!("MBRC Desktop"),
+            w!("MusicBee Remote Runner Tray"),
             MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_SETFOREGROUND,
         ) == IDYES
     }
@@ -59,7 +59,7 @@ pub fn powershell() -> Result<PathBuf> {
 
 pub fn username() -> Result<String> {
     if unsafe { IsUserAnAdmin() } != 0 {
-        return Err("Start MBRC Desktop without elevation.".into());
+        return Err("Start MusicBee Remote Runner Tray without elevation.".into());
     }
     let mut buffer = [0; 257];
     let mut len = buffer.len() as u32;
@@ -130,7 +130,7 @@ fn prompt(account: &str) -> Result<Password> {
     ));
     let info = CREDUI_INFOW {
         cbSize: size_of::<CREDUI_INFOW>() as u32,
-        pszCaptionText: w!("MBRC Desktop"),
+        pszCaptionText: w!("MusicBee Remote Runner Tray"),
         pszMessageText: message.as_ptr(),
         ..Default::default()
     };
