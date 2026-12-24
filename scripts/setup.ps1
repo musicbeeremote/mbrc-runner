@@ -44,7 +44,6 @@ if ($Maintenance) {
     $lock = [IO.File]::Open("$store\worker.lock",'Open','Read','None')
     $stopped = @()
     try {
-        if (Get-ChildItem -LiteralPath $store -Filter 'running-job-*') { throw 'Active job marker' }
         foreach ($role in 'Broker','Builder') {
             Stop-ScheduledTask -InputObject $tasks[$role]
             $stopped += $role

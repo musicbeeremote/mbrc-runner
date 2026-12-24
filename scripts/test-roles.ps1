@@ -40,7 +40,9 @@ try {
         $rejected = $false
         try { & "$Install\scripts\setup.ps1" -Maintenance Pause } catch { $rejected = $true } finally { $busy.Dispose() }
         if (!$rejected -or @($fake.Values | Where-Object State -ne Running).Count) { throw 'Active worker interrupted' }
+        $stale = New-Item -ItemType File -Path "$data\store\running-job-stale1"
         & "$Install\scripts\setup.ps1" -Maintenance Pause
+        $stale.Delete()
         if (@($fake.Values | Where-Object State -ne Ready).Count) { throw 'Workers still running' }
         & "$Install\scripts\setup.ps1" -Maintenance Resume
         if (@($fake.Values | Where-Object State -ne Running).Count) { throw 'Workers not restarted' }

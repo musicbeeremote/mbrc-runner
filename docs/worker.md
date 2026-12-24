@@ -42,8 +42,9 @@ Verification checks `cargo-cache` under the worker lock. Above 8 GiB or
 when available space falls short, it removes debug and release incremental
 state first, including target-specific profiles. If necessary it clears
 the remaining Cargo intermediates. It checks free space again and refuses
-the transfer if the estimate still does not fit. Redirected cache entries
-fail inspection. The worker does not prune external tool stores, job bundles,
+the transfer if the estimate still does not fit. Links inside the cache count
+as zero bytes and are never followed. A redirected `cargo-cache` root fails
+inspection. The worker does not prune external tool stores, job bundles,
 MusicBee data or snapshots to meet this threshold.
 
 Set `MBRC_CACHE_LIMIT_GIB` to a positive whole number in the worker
@@ -132,9 +133,16 @@ in `pending.json` before writing their contents. The next sync or verification
 recovers under the same lock. It removes only the tracked unpublished snapshot,
 keeps the generation named by `current.json` and records interrupted builds
 without granting them successful status. An already recorded success remains
-available for fetch. If the journal conflicts with history, or retention fails,
-the request fails. Inspect the worker store before retrying. Older, untracked
-directories require manual review.
+available for fetch. If recovery fails during verification, the worker applies
+the cache limits and retries once, since a full disk can block the history
+update. If the tracked snapshot no longer exists, the worker clears the journal
+and records any interrupted build. A journal that conflicts with a recorded
+snapshot still on disk fails the request. Inspect the worker store before
+retrying.
+
+History is saved before old directories are deleted. A directory that cannot
+be deleted emits a warning, stays in the history and is retried after the next
+sync or verification. Older, untracked directories require manual review.
 
 Stop the worker before manual cleanup and preserve the generation named
 by `snapshots/current.json`. If a cached file

@@ -139,7 +139,8 @@ a different trust domain.
 foreground companion. From 0.5.0 interactive setup can offer to pause the
 standard isolated Broker and Builder tasks. Both must be running with the
 expected limited roles and command lines. Setup requires exclusive access
-to the existing worker lock and refuses to pause if it finds an active job.
+to the existing worker lock, which an active job holds, and ignores markers
+left by interrupted builds.
 It attempts to restart the Builder and then the Broker after replacement or
 when leaving the installer. Check `mbrc-runner doctor` after the upgrade.
 Silent upgrades, custom tasks and older installers need manual shutdown.

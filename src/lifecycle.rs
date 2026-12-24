@@ -78,11 +78,17 @@ pub fn latest_success(root: &Path, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn trim(root: &Path, entries: &mut Vec<String>, prefix: &str, keep: Option<&str>) -> Result<()> {
-    if entries.iter().any(|id| !valid(id, prefix)) {
-        return Err("invalid retention entry".into());
-    }
+fn discard(root: &Path, id: &str) -> Result<()> {
     stage::check(root, true)?;
+    let path = root.join(id);
+    if path.try_exists()? {
+        stage::check(&path, true)?;
+        fs::remove_dir_all(path)?;
+    }
+    Ok(())
+}
+
+fn trim(root: &Path, entries: &mut Vec<String>, keep: Option<&str>) {
     let mut index = 0;
     while index + 2 < entries.len() {
         let id = &entries[index];
@@ -90,14 +96,13 @@ fn trim(root: &Path, entries: &mut Vec<String>, prefix: &str, keep: Option<&str>
             index += 1;
             continue;
         }
-        let path = root.join(id);
-        if path.try_exists()? {
-            stage::check(&path, true)?;
-            fs::remove_dir_all(path)?;
+        if let Err(error) = discard(root, id) {
+            eprintln!("retention postponed for {id}: {error}");
+            index += 1;
+            continue;
         }
         entries.remove(index);
     }
-    Ok(())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,7 +118,40 @@ fn read_history(root: &Path) -> Result<History> {
         return Ok(History::default());
     }
     stage::check(&path, false)?;
-    Ok(serde_json::from_reader(fs::File::open(path)?)?)
+    let history: History = serde_json::from_reader(fs::File::open(path)?)?;
+    if history.snapshots.iter().any(|id| !valid(id, "snapshot-"))
+        || history.jobs.iter().any(|id| !valid(id, "job-"))
+    {
+        return Err("invalid retention entry".into());
+    }
+    Ok(history)
+}
+
+fn write_history(root: &Path, history: &History) -> Result<()> {
+    let mut temp = tempfile::NamedTempFile::new_in(root)?;
+    serde_json::to_writer(&mut temp, history)?;
+    temp.as_file().sync_all()?;
+    temp.persist(root.join("history.json"))?;
+    Ok(())
+}
+
+fn interrupted<'a>(root: &Path, job: Option<&'a str>) -> Result<Option<&'a str>> {
+    let Some(id) = job else {
+        return Ok(None);
+    };
+    for name in ["running", "cancel"] {
+        let marker = root.join(format!("{name}-{id}"));
+        if marker.try_exists()? {
+            stage::check(&marker, false)?;
+            fs::remove_file(marker)?;
+        }
+    }
+    let dir = root.join(id);
+    if !dir.try_exists()? {
+        return Ok(None);
+    }
+    stage::check(&dir, true)?;
+    Ok(Some(id))
 }
 
 pub fn track(root: &Path, generation: &str, job: Option<&str>) -> Result<()> {
@@ -153,8 +191,6 @@ pub fn recover(root: &Path) -> Result<()> {
         validate_job(id)?;
     }
     let store = root.join("snapshots");
-    stage::check(&store, true)?;
-    let history = read_history(root)?;
     let pointer = store.join("current.json");
     let published = if pointer.try_exists()? {
         stage::current(&store)?
@@ -162,50 +198,43 @@ pub fn recover(root: &Path) -> Result<()> {
     } else {
         false
     };
-    if !published {
+    let snapshot = store.join(&generation);
+    if published {
+        stage::check(&snapshot, true)?;
+    } else if snapshot.try_exists()? {
+        stage::check(&store, true)?;
+        stage::check(&snapshot, true)?;
         if job.is_some()
-            || history
+            || read_history(root)?
                 .snapshots
                 .iter()
                 .any(|id| id.eq_ignore_ascii_case(&generation))
         {
             return Err("pending generation conflicts with worker history".into());
         }
-        let partial = store.join(generation);
-        if partial.try_exists()? {
-            stage::check(&partial, true)?;
-            fs::remove_dir_all(partial)?;
-        }
-    } else {
-        stage::check(&store.join(&generation), true)?;
-        let interrupted = if let Some(id) = job.as_deref() {
-            for name in ["running", "cancel"] {
-                let marker = root.join(format!("{name}-{id}"));
-                if marker.try_exists()? {
-                    stage::check(&marker, false)?;
-                    fs::remove_file(marker)?;
-                }
-            }
-            let dir = root.join(id);
-            if dir.try_exists()? {
-                stage::check(&dir, true)?;
-                Some((id, false))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        record(root, &generation, interrupted)?;
+        fs::remove_dir_all(snapshot)?;
+    }
+    let job = interrupted(root, job.as_deref())?;
+    if published || job.is_some() {
+        update(
+            root,
+            published.then_some(generation.as_str()),
+            job.map(|id| (id, false)),
+        )?;
     }
     complete(root)
 }
 
 pub fn record(root: &Path, generation: &str, job: Option<(&str, bool)>) -> Result<()> {
-    let path = root.join("history.json");
+    update(root, Some(generation), job)
+}
+
+fn update(root: &Path, generation: Option<&str>, job: Option<(&str, bool)>) -> Result<()> {
     let mut history = read_history(root)?;
-    history.snapshots.retain(|id| id != generation);
-    history.snapshots.push(generation.into());
+    if let Some(generation) = generation {
+        history.snapshots.retain(|id| id != generation);
+        history.snapshots.push(generation.into());
+    }
     if let Some((id, passed)) = job {
         history.jobs.retain(|entry| entry != id);
         history.jobs.push(id.into());
@@ -213,22 +242,17 @@ pub fn record(root: &Path, generation: &str, job: Option<(&str, bool)>) -> Resul
             history.successful = Some(id.into());
         }
     }
-    trim(
-        &root.join("snapshots"),
-        &mut history.snapshots,
-        "snapshot-",
-        None,
-    )?;
-    trim(
-        root,
-        &mut history.jobs,
-        "job-",
-        history.successful.as_deref(),
-    )?;
-    let mut temp = tempfile::NamedTempFile::new_in(root)?;
-    serde_json::to_writer(&mut temp, &history)?;
-    temp.as_file().sync_all()?;
-    temp.persist(path)?;
+    write_history(root, &history)?;
+    let recorded = (history.snapshots.len(), history.jobs.len());
+    if generation.is_some() {
+        trim(&root.join("snapshots"), &mut history.snapshots, None);
+    }
+    trim(root, &mut history.jobs, history.successful.as_deref());
+    if recorded != (history.snapshots.len(), history.jobs.len())
+        && let Err(error) = write_history(root, &history)
+    {
+        eprintln!("retention history not updated: {error}");
+    }
     Ok(())
 }
 
@@ -297,6 +321,74 @@ mod tests {
     }
 
     #[test]
+    fn recovers_after_snapshots_are_moved_aside() {
+        for (job, recreate) in [
+            (None, false),
+            (None, true),
+            (Some("job-stop01"), false),
+            (Some("job-stop01"), true),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let store = root.join("snapshots");
+            fs::create_dir_all(store.join("snapshot-test01")).unwrap();
+            record(root, "snapshot-test01", None).unwrap();
+            if let Some(id) = job {
+                fs::create_dir(root.join(id)).unwrap();
+                fs::write(root.join(format!("running-{id}")), b"").unwrap();
+            }
+            track(root, "snapshot-test01", job).unwrap();
+            fs::rename(&store, root.join("old")).unwrap();
+            if recreate {
+                fs::create_dir(&store).unwrap();
+            }
+            recover(root).unwrap();
+            assert!(!root.join("pending.json").exists());
+            assert!(!root.join("running-job-stop01").exists());
+            assert!(stage::current(&store).unwrap().is_none());
+            assert!(root.join("old/snapshot-test01").exists());
+            let jobs = read_history(root).unwrap().jobs;
+            assert_eq!(jobs, job.map(String::from).into_iter().collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn preserves_recorded_generations_that_conflict_with_the_journal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("snapshots/snapshot-test01");
+        fs::create_dir_all(&dir).unwrap();
+        record(root, "snapshot-test01", None).unwrap();
+        track(root, "snapshot-test01", None).unwrap();
+        assert!(recover(root).is_err());
+        assert!(dir.exists());
+    }
+
+    #[test]
+    fn failed_deletion_keeps_success_and_is_retried() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("snapshots")).unwrap();
+        let blocked = root.join("job-test01");
+        fs::write(&blocked, b"").unwrap();
+        for id in ["job-test01", "job-test02"] {
+            record(root, "snapshot-test01", Some((id, false))).unwrap();
+        }
+        record(root, "snapshot-test01", Some(("job-test03", true))).unwrap();
+        latest_success(root, "job-test03").unwrap();
+        assert_eq!(read_history(root).unwrap().jobs.len(), 3);
+        assert!(blocked.exists());
+        fs::remove_file(&blocked).unwrap();
+        fs::create_dir(&blocked).unwrap();
+        record(root, "snapshot-test01", None).unwrap();
+        assert!(!blocked.exists());
+        assert_eq!(
+            read_history(root).unwrap().jobs,
+            ["job-test02", "job-test03"]
+        );
+    }
+
+    #[test]
     fn cancellation_and_completion_have_one_winner() {
         let tmp = tempfile::tempdir().unwrap();
         for _ in 0..32 {
@@ -352,8 +444,18 @@ mod tests {
     #[test]
     fn refuses_invalid_history_paths() {
         let dir = tempfile::tempdir().unwrap();
-        let mut entries = vec!["../bad".into(), "job-123456".into(), "job-abcdef".into()];
-        assert!(trim(dir.path(), &mut entries, "job-", None).is_err());
+        let root = dir.path();
+        for history in [
+            r#"{"jobs":["../bad","job-123456","job-abcdef"],"snapshots":[],"successful":null}"#,
+            r#"{"jobs":[],"snapshots":["../bad"],"successful":null}"#,
+        ] {
+            fs::write(root.join("history.json"), history).unwrap();
+            assert!(record(root, "snapshot-test01", None).is_err());
+            assert_eq!(
+                fs::read_to_string(root.join("history.json")).unwrap(),
+                history
+            );
+        }
     }
 
     #[test]
