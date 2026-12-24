@@ -135,11 +135,17 @@ Only accept trusted project code. A build runs with the worker's privileges,
 including access to its writable caches and identity. Use a separate VM for
 a different trust domain.
 
-[Verify the Windows download](release.md) before running setup. Exit the tray and any
-foreground companion. From 0.5.0 interactive setup can offer to pause the
+[Verify the Windows download](release.md) before running setup. Exit any
+foreground companion. For a tray installed by v0.5.0 or earlier, choose
+**Exit** from the tray menu before upgrading. Newer interactive installers
+can ask a compatible MusicBee Remote Runner Tray in the current session to exit.
+Confirm the MusicBee prompt if shown. If the tray is busy, wait for the
+operation to finish, exit manually and select **Retry**.
+
+From 0.5.0 interactive setup can offer to pause the
 standard isolated Broker and Builder tasks. Both must be running with the
 expected limited roles and command lines. Setup requires exclusive access
-to the existing worker lock, which an active job holds, and ignores markers
+to the worker lock, which an active job holds, and ignores markers
 left by interrupted builds.
 It attempts to restart the Builder and then the Broker after replacement or
 when leaving the installer. Setup checks both tasks and their UDP listeners
@@ -326,8 +332,8 @@ companion, revoke its peer and remove only the MBRC-Runner-Desktop rule.
 
 ### Use the optional Windows tray
 
-Select **Desktop tray** in the Windows installer. Starting with 0.4.0 you can
-choose **Open Desktop settings** on the Finish page to open the shortcut
+Select **Runner tray** in the Windows installer. Starting with 0.4.0 you can
+choose **Open Tray settings** on the Finish page to open the shortcut
 through the signed-in Explorer shell. If the dialog does not appear, use
 the Start menu as described below. It installs the executable
 and Start menu entries for the machine. Only the interactive user who opts in
@@ -337,7 +343,7 @@ for normal use.
 1. Stop the old foreground companion and close the test MusicBee. Keep the
    existing desktop account, pairing directory and scoped UDP 44335 rule.
    The tray uses the same runner executable and the same desktop identity.
-2. As your usual desktop user, open **Start > MBRC Desktop > Desktop settings**
+2. As your usual desktop user, open **Start > MusicBee Remote Runner > Tray settings**
    without elevation. Enter the separate limited Windows account, the VM
    IPv4 address and the local portable folder containing MusicBee.exe. Use
    a writable test folder accessible to that account.
@@ -367,7 +373,7 @@ stores the NAS password. The tray makes no automatic network mapping.
 Disconnect the library before destructive tests and use a disposable
 local library containing only synthetic tracks.
 
-If the icon is missing, open **Start > MBRC Desktop > Desktop diagnostics**
+If the icon is missing, open **Start > MusicBee Remote Runner > Tray diagnostics**
 from the normal Windows session. This checks the launcher lock, saved settings
 and visibility of the portable player without starting the companion or asking
 for credentials. A running launcher can still be waiting for a password.
@@ -384,7 +390,7 @@ Finish deployments first. If the listener fails to bind, check the selected
 address and close any duplicate companion, then choose **Start listener**.
 The limited user's log is under `%LOCALAPPDATA%\MBRC-Runner\desktop.log`.
 
-Before uninstalling, exit the tray and use **Remove my desktop settings**
+Before uninstalling, exit the tray and use **Remove my tray settings**
 under each participating sign-in to clear the saved Windows login,
 per-user startup entry and settings. The machine uninstaller cannot clear
 other users' credentials. Revoke the desktop client separately when retiring

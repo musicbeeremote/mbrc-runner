@@ -20,6 +20,13 @@ if ((& "$root\mbrc-runner.exe" --version) -ne $version) { throw 'Version mismatc
 if ((Get-ItemProperty $registry).DisplayVersion -ne $version.Split(' ')[1]) { throw 'Registry mismatch' }
 & "$PSScriptRoot\test-plugin.ps1" -Installer "$root\scripts\install-plugin.ps1"
 foreach ($binary in 'mbrc-runner.exe', 'mbrc-tray.exe') {
+    $info = (Get-Item "$root\$binary").VersionInfo
+    $description = if ($binary -eq 'mbrc-tray.exe') { 'MusicBee Remote Runner Tray' } else { 'MusicBee Remote Runner' }
+    if ($info.FileDescription -ne $description -or $info.OriginalFilename -ne $binary -or
+        $info.ProductName -ne 'MusicBee Remote Runner' -or $info.CompanyName -ne 'MusicBee Remote' -or
+        $info.FileVersion -ne $version.Split(' ')[1] -or $info.ProductVersion -ne $info.FileVersion) {
+        throw "Unexpected version resource for $binary"
+    }
     $lock = [IO.File]::OpenRead("$root\$binary")
     try {
         $blocked = Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru
@@ -27,9 +34,9 @@ foreach ($binary in 'mbrc-runner.exe', 'mbrc-tray.exe') {
     } finally { $lock.Dispose() }
 }
 $tray = Join-Path $root 'mbrc-tray.exe'
-$shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'MBRC Desktop\MBRC Desktop.lnk'
-$diagnostics = Join-Path (Split-Path $shortcut) 'Desktop diagnostics.lnk'
-if (!(Test-Path -LiteralPath $diagnostics)) { throw 'Desktop diagnostics shortcut missing' }
+$shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'MusicBee Remote Runner\MusicBee Remote Runner Tray.lnk'
+$diagnostics = Join-Path (Split-Path $shortcut) 'Tray diagnostics.lnk'
+if (!(Test-Path -LiteralPath $diagnostics)) { throw 'Tray diagnostics shortcut missing' }
 if (!(Test-Path -LiteralPath $shortcut)) { throw 'Tray shortcut missing' }
 foreach ($copy in $tray, (Join-Path $portable.DirectoryName 'mbrc-tray.exe')) {
     if ((Get-FileHash $copy).Hash -ne (Get-FileHash 'target/release/mbrc-tray.exe').Hash) { throw 'Tray binary mismatch' }

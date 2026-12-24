@@ -121,7 +121,7 @@ pub fn run() -> Result<u8> {
     loop {
         if setup {
             let previous = fs::read(&path).ok().and_then(|b| Settings::parse(&b).ok());
-            progress("Waiting for Desktop settings. Check Alt+Tab.");
+            progress("Waiting for Tray settings. Check Alt+Tab.");
             if !script("Settings")? || !path.exists() {
                 progress("Settings cancelled");
                 return Ok(0);
@@ -149,7 +149,7 @@ fn exclusive(private: &Path, name: &str) -> Result<fs::File> {
         .truncate(false)
         .open(private.join(name))?;
     lock.try_lock()
-        .map_err(|_| "MBRC Desktop is already open. Use the tray menu.")?;
+        .map_err(|_| "MusicBee Remote Runner Tray is already open. Use the tray menu.")?;
     Ok(lock)
 }
 
@@ -164,7 +164,7 @@ pub struct Companion {
 impl Companion {
     fn new(private: PathBuf, settings: Settings) -> Result<Self> {
         if !Path::new(&settings.portable).join("MusicBee.exe").is_file() {
-            return Err("MusicBee.exe missing. Open MBRC Desktop Settings.".into());
+            return Err("MusicBee.exe missing. Open MusicBee Remote Runner Tray Settings.".into());
         }
         Ok(Self {
             settings,

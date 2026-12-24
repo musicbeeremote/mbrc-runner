@@ -16,7 +16,7 @@ if ($Maintenance) {
     foreach ($role in 'Builder','Broker') {
         $task = Get-ScheduledTask -TaskPath '\' -TaskName "MBRC-Runner-$role"
         $action = @($task.Actions)
-        if ($action.Count -ne 1 -or $action[0].Execute -ne $runner -or $task.Principal.RunLevel -ne 'Limited') { throw 'Unexpected worker task' }
+        if ($action.Count -ne 1 -or $action[0].Execute -ne $runner -or $task.Principal.RunLevel -ne 'Limited') { throw "Expected a single limited $role task using $runner" }
         $arguments = $action[0].Arguments
         if ($role -eq 'Builder') {
             $expected = 'quic-listen "127.0.0.1:44334" "{0}\builder\server" "{0}\store" --profile "{1}\profiles\plugin.ps1"' -f $data,(Split-Path $runner)
@@ -30,7 +30,7 @@ if ($Maintenance) {
         $tasks[$role] = $task
     }
     function Wait-State($Role,$State) {
-        for ($i=0; $i -lt 30; $i++) {
+        for ($i=0; $i -lt 60; $i++) {
             if ((Get-ScheduledTask -TaskPath '\' -TaskName "MBRC-Runner-$Role").State -eq $State) { return }
             Start-Sleep -Milliseconds 250
         }
@@ -63,12 +63,19 @@ if ($Maintenance) {
         }
         throw 'Timed out waiting for both worker listeners'
     }
-    if ($tasks.Builder.State -ne 'Running' -or $tasks.Broker.State -ne 'Running') { throw 'Expected two running tasks' }
-    $lock = [IO.File]::Open("$store\worker.lock",'Open','Read','None')
+    if ($tasks.Builder.State -ne 'Running' -or $tasks.Broker.State -ne 'Running') {
+        throw "Expected two running tasks. Builder is $($tasks.Builder.State), Broker is $($tasks.Broker.State)."
+    }
+    try {
+        $lock = [IO.File]::Open("$store\worker.lock",'OpenOrCreate','Read','None')
+    } catch {
+        throw "Cannot reserve the worker for maintenance. Check for an active job and store permissions. $($_.Exception.Message)"
+    }
     $stopped = @()
     try {
         foreach ($role in 'Broker','Builder') {
-            Stop-ScheduledTask -InputObject $tasks[$role]
+            try { Stop-ScheduledTask -InputObject $tasks[$role] }
+            catch { throw "Could not stop MBRC-Runner-$role. $($_.Exception.Message)" }
             $stopped += $role
             Wait-State $role Ready
         }
@@ -115,7 +122,7 @@ function Get-NextStep {
     if (!(Test-Path "$data\broker\external\peer.der") -or !(Get-NetFirewallRule -Name 'MBRC-Runner-Broker' -ErrorAction SilentlyContinue)) { return 'workers' }
     if (Test-Path "$install\mbrc-tray.exe") {
         if (!(Get-NetFirewallRule -Name 'MBRC-Runner-Desktop' -ErrorAction SilentlyContinue)) { return 'desktop' }
-        Write-Host 'Open MBRC Desktop from the Start menu without elevation.'
+        Write-Host 'Open MusicBee Remote Runner Tray from the Start menu without elevation.'
     }
     Write-Host 'Run mbrc-runner doctor on Linux to test the saved connections.'
     return 'quit'
@@ -167,7 +174,7 @@ if ((Get-NetConnectionProfile -InterfaceIndex $interface.InterfaceIndex).Network
 if ($mode -eq 'desktop') {
     if ((Read-Host "Allow only $client to reach $runner at ${local}:44335 UDP? Type allow") -ne 'allow') { return }
     Add-Endpoint Desktop 44335
-    if (Test-Path "$install\mbrc-tray.exe") { Write-Host 'Open MBRC Desktop from the Start menu without elevation.' }
+    if (Test-Path "$install\mbrc-tray.exe") { Write-Host 'Open MusicBee Remote Runner Tray from the Start menu without elevation.' }
     else { Write-Host 'Run scripts\start-desktop.ps1 in the limited desktop session.' }
     return
 }
