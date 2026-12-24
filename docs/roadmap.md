@@ -11,8 +11,10 @@ Local staging checks the requested base. QUIC sync checks each path against
 the published SHA-256 manifest and transfers only missing or changed content.
 Both paths verify a fresh generation before publishing it.
 
-- Recover abandoned transfers and unrecorded directories after hard interruption.
-- Bound stalled sessions and test disconnection during live QUIC transfers.
+- Workers recover journaled transfers on the next sync. Untracked directories
+  from older versions still need operator review.
+- Both QUIC hops bound uploads to five minutes. Loopback tests reset a stream
+  during upload and retry against the same worker store.
 - Later, support local edits through an explicit preview and opt-in inclusion
   of new files. Review sensitive paths before any transfer.
 
@@ -22,9 +24,11 @@ Keep a fixed profile on the VM under operator control. Permit only named actions
 arguments. Treat source builds as code execution. Use an isolated disposable
 VM and an unprivileged account with no personal credentials.
 
-- Exercise cancellation races when a stage finishes or the client disconnects.
-- Expand the disk and tool preflight to check MSBuild and installed targets.
-- Test retention under disk pressure and concurrent requests.
+- Cancellation and completion race for one running marker. An accepted build
+  may continue after a client disconnects.
+- Verification checks disk space and the plugin profile checks MSBuild and
+  the installed i686 Rust target.
+- Rehearse disk exhaustion and concurrent requests on a disposable VM.
 
 ## 3. Compare SSH and QUIC
 

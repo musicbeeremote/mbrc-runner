@@ -28,6 +28,8 @@ foreach ($binary in 'mbrc-runner.exe', 'mbrc-tray.exe') {
 }
 $tray = Join-Path $root 'mbrc-tray.exe'
 $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'MBRC Desktop\MBRC Desktop.lnk'
+$diagnostics = Join-Path (Split-Path $shortcut) 'Desktop diagnostics.lnk'
+if (!(Test-Path -LiteralPath $diagnostics)) { throw 'Desktop diagnostics shortcut missing' }
 if (!(Test-Path -LiteralPath $shortcut)) { throw 'Tray shortcut missing' }
 foreach ($copy in $tray, (Join-Path $portable.DirectoryName 'mbrc-tray.exe')) {
     if ((Get-FileHash $copy).Hash -ne (Get-FileHash 'target/release/mbrc-tray.exe').Hash) { throw 'Tray binary mismatch' }
@@ -39,7 +41,7 @@ if ($LASTEXITCODE) { throw 'Tray settings dialog test failed' }
 foreach ($path in 'scripts\tray-dialog.ps1', 'profiles\plugin.ps1', 'scripts\setup.ps1', 'scripts\start-desktop.ps1', 'scripts\desktop-action.ps1', 'scripts\register-quic.ps1', 'scripts\initialize-roles.ps1', 'scripts\install-plugin.ps1', 'docs\isolation.md', 'docs\setup.md') {
     if ((Get-FileHash "$root\$path").Hash -ne (Get-FileHash $path).Hash) { throw "File mismatch $path" }
 }
-foreach ($file in Get-ChildItem "$root\scripts\*.ps1") {
+foreach ($file in Get-ChildItem "$root\scripts\*.ps1","$root\profiles\*.ps1") {
     $errors = $null
     [void][Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
     if ($errors.Count) { throw "$file $errors" }
@@ -50,5 +52,5 @@ if ($env:GITHUB_ACTIONS -eq 'true' -and $env:MBRC_TEST_ROLES -eq 'github-hosted'
 Set-Content "$root\profiles\tools.txt" 'synthetic'
 $process = Start-Process "$root\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
 if ($process.ExitCode -ne 0 -or (Test-Path $registry) -or (Test-Path "$root\mbrc-runner.exe")) { throw 'Uninstall failed' }
-if ((Test-Path $tray) -or (Test-Path $shortcut)) { throw 'Tray uninstall failed' }
+if ((Test-Path $tray) -or (Test-Path $shortcut) -or (Test-Path $diagnostics)) { throw 'Tray uninstall failed' }
 if ((Get-Content "$root\profiles\tools.txt") -ne 'synthetic') { throw 'Operator settings removed' }

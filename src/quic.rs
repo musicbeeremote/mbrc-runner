@@ -23,6 +23,7 @@ use tokio_util::io::SyncIoBridge;
 
 const ALPN: &[u8] = b"mbrc-runner/1";
 const NAME: &str = "worker.mbrc.invalid";
+const UPLOAD: Duration = Duration::from_secs(300);
 const HANDSHAKE: Duration = Duration::from_secs(10);
 
 fn fingerprint(bytes: &[u8]) -> String {
@@ -306,7 +307,7 @@ async fn relay(
     let builder = connect(&endpoint, address, identity).await?;
     let (mut requests, mut replies) = builder.open_bi().await?;
     let upload = async {
-        tokio::io::copy(input, &mut requests).await?;
+        timeout(UPLOAD, tokio::io::copy(input, &mut requests)).await??;
         requests.finish()?;
         Ok::<_, io::Error>(())
     };
@@ -361,11 +362,7 @@ async fn spawn_worker(
     let mut stdout = child.stdout.take().unwrap();
     let mut stderr = child.stderr.take().unwrap();
     let upload = async move {
-        timeout(
-            Duration::from_secs(300),
-            tokio::io::copy(&mut input, &mut stdin),
-        )
-        .await??;
+        timeout(UPLOAD, tokio::io::copy(&mut input, &mut stdin)).await??;
         drop(stdin);
         Ok::<_, io::Error>(())
     };
@@ -442,21 +439,7 @@ fn serve(addr: SocketAddr, dir: &Path, backend: Backend) -> Result<()> {
     if addr.ip().is_unspecified() || addr.ip().is_multicast() {
         return Err("bind to a specific unicast address".into());
     }
-    let id = Identity::load(dir)?;
-    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
-        Arc::new(roots(id.peer)?),
-        Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
-    )
-    .build()?;
-    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_protocol_versions(&[&rustls::version::TLS13])?
-    .with_client_cert_verifier(verifier)
-    .with_single_cert(id.certs, id.key)?;
-    tls.alpn_protocols = vec![ALPN.into()];
-    let mut server = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls)?));
-    server.transport_config(config(true));
+    let server = server_config(dir)?;
     let backend = Arc::new(backend);
 
     let dir = Arc::new(dir.to_owned());
@@ -480,4 +463,90 @@ fn serve(addr: SocketAddr, dir: &Path, backend: Backend) -> Result<()> {
         }
         Ok(())
     })
+}
+
+fn server_config(dir: &Path) -> Result<quinn::ServerConfig> {
+    let id = Identity::load(dir)?;
+    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(roots(id.peer)?),
+        Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
+    )
+    .build()?;
+    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])?
+    .with_client_cert_verifier(verifier)
+    .with_single_cert(id.certs, id.key)?;
+    tls.alpn_protocols = vec![ALPN.into()];
+    let mut server = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls)?));
+    server.transport_config(config(true));
+    Ok(server)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transport;
+    use serde_json::json;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn interrupted_quic_upload_releases_store_for_retry() -> Result<()> {
+        let base = tempfile::tempdir()?;
+        let client = base.path().join("client");
+        let server = base.path().join("server");
+        let root = base.path().join("worker");
+        fs::create_dir(&root)?;
+        let cert = create(&client, "client")?;
+        pin(&client, &create(&server, "server")?)?;
+        pin(&server, &cert)?;
+        let listen = Endpoint::server(server_config(&server)?, "127.0.0.1:0".parse()?)?;
+        let addr = listen.local_addr()?;
+        let endpoint = client_endpoint(addr, &client)?;
+        let data = b"test";
+        let mut request = vec![];
+        transport::send(
+            &mut request,
+            &json!({"version":1,"target":"1".repeat(40),"tree":{"data":{"oid":"2".repeat(40),"bytes":4,"executable":false}}}),
+        )?;
+        request.extend(Sha256::digest(data));
+        for interrupted in [true, false] {
+            let accept = async {
+                let conn = listen.accept().await.unwrap().await?;
+                authenticate(&conn, &server)?;
+                Ok::<_, Box<dyn std::error::Error + Send + Sync>>(conn)
+            };
+            let (sender, receiver) = timeout(HANDSHAKE, async {
+                tokio::try_join!(connect(&endpoint, addr, &client), accept)
+            })
+            .await??;
+            let (mut tx, mut rx) = sender.open_bi().await?;
+            tx.write_all(&request).await?;
+            let (writer, reader) = timeout(HANDSHAKE, receiver.accept_bi()).await??;
+            let store = root.clone();
+            let task = tokio::task::spawn_blocking(move || {
+                transport::serve(
+                    &store,
+                    None,
+                    SyncIoBridge::new(reader),
+                    SyncIoBridge::new(writer),
+                )
+            });
+            let mut frame = [0; 10];
+            timeout(HANDSHAKE, rx.read_exact(&mut frame)).await??;
+            assert_eq!(&frame[4..], b"[true]");
+            if interrupted {
+                tx.write_all(&data[..2]).await?;
+                tx.reset(1u8.into())?;
+            } else {
+                tx.write_all(data).await?;
+                tx.finish()?;
+            }
+            let result = timeout(HANDSHAKE, task).await??;
+            assert_eq!(result.is_err(), interrupted);
+            assert_eq!(root.join("snapshots/current.json").exists(), !interrupted);
+        }
+        assert!(!root.join("pending.json").exists());
+        Ok(())
+    }
 }

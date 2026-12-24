@@ -64,7 +64,7 @@ function Show-Checks {
     foreach ($path in 'broker\external\peer.der','broker\client\peer.der','builder\server\peer.der','store','tools\cargo\bin\cargo.exe','tools\bin\fnm.exe') {
         [pscustomobject]@{Check=$path;Present=(Test-Path -LiteralPath "$data\$path")}
     }
-    Get-ScheduledTask -TaskName 'MBRC-Runner-*' -ErrorAction SilentlyContinue | Format-Table TaskName,State
+    Get-ScheduledTask -TaskName 'MBRC-Runner-*' -ErrorAction SilentlyContinue | Format-Table TaskName,State,@{Name='LogonType';Expression={$_.Principal.LogonType}}
     Get-NetUDPEndpoint -LocalPort 44333,44334,44335 -ErrorAction SilentlyContinue | Format-Table LocalAddress,LocalPort,OwningProcess
     Get-NetFirewallRule -Name 'MBRC-Runner-*' -ErrorAction SilentlyContinue | Get-NetFirewallAddressFilter | Format-Table LocalAddress,RemoteAddress
 }

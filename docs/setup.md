@@ -313,10 +313,11 @@ Setup suggests the next step from installed identities, tools, tasks and rules. 
 - **desktop** offers a separate rule for UDP 44335. Use this option alone
   when adding desktop control to a working isolated installation.
 - Run `& "$install\scripts\setup.ps1" -Doctor` to inspect installed tools,
-  identities, startup tasks, listeners and firewall scopes.
+  identities, task states and logon types, listeners and firewall scopes.
 
-Before upgrading, finish active jobs, close the companion and stop both worker
-tasks. Restart the builder and broker after installation. Keep your paired
+Before upgrading, finish active jobs and close the companion. Use the
+interactive worker pause option for standard isolated installations or stop
+and restart the tasks manually. Keep your paired
 identities outside the installation. To remove desktop access, close the
 companion, revoke its peer and remove only the MBRC-Runner-Desktop rule.
 
@@ -363,14 +364,18 @@ stores the NAS password. The tray makes no automatic network mapping.
 Disconnect the library before destructive tests and use a disposable
 local library containing only synthetic tracks.
 
-If the icon is missing, launch MBRC Desktop again to see the last startup step.
+If the icon is missing, open **Start > MBRC Desktop > Desktop diagnostics**
+from the normal Windows session. This checks the launcher lock, saved settings
+and visibility of the portable player without starting the companion or asking
+for credentials. A running launcher can still be waiting for a password.
 The launcher also records that step in `%LOCALAPPDATA%\MBRC-Runner\startup.txt`
 without passwords, account names or paths. It describes the latest launch
 attempt. Use `mbrc-runner doctor` for live listener status. If Windows rejects
 a saved login the launcher removes that credential and prompts once for a
 replacement.
 
-**Settings** closes the current companion before editing the profile.
+**Settings** closes the current companion before editing the profile. Cancel
+leaves it stopped and preserves the previous settings.
 **Exit** offers to stop the player and closes the managed listener.
 Finish deployments first. If the listener fails to bind, check the selected
 address and close any duplicate companion, then choose **Start listener**.

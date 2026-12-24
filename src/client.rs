@@ -226,7 +226,7 @@ pub fn doctor() -> Result<()> {
             Role::Desktop => (
                 "desktop",
                 desktop::status(role.alias()).map(|v| serde_json::json!(v)),
-                "Check the tray listener and UDP 44335.",
+                "Open MBRC Desktop > Desktop diagnostics and check the listener on UDP 44335.",
             ),
         };
         report[key] = match result {

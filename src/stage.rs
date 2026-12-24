@@ -12,7 +12,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 #[derive(Serialize, Deserialize)]
 pub struct Manifest {
     target: String,
-    generation: String,
+    pub generation: String,
     hashes: BTreeMap<String, [u8; 32]>,
 }
 
@@ -120,7 +120,7 @@ pub fn stage(repo: &Path, store: &Path, to: &str, from: Option<&str>) -> Result<
         .transpose()?
         .unwrap_or_default();
     let mut blobs = Blobs::open(repo)?;
-    publish(store, target, &tree, previous, |path, file| {
+    publish(store, target, &tree, previous, None, |path, file| {
         if old.get(path) == Some(file) {
             Ok(None)
         } else {
@@ -212,6 +212,7 @@ pub fn publish(
     target: String,
     tree: &Tree,
     previous: Option<&Manifest>,
+    worker: Option<&Path>,
     mut read: impl FnMut(&str, &File) -> Result<Option<Vec<u8>>>,
 ) -> Result<Report> {
     let pointer = store.join("current.json");
@@ -224,6 +225,9 @@ pub fn publish(
         .unwrap()
         .to_string_lossy()
         .into_owned();
+    if let Some(root) = worker {
+        crate::lifecycle::track(root, &generation, None)?;
+    }
     let mut hashes = BTreeMap::new();
     let mut reused = 0;
     for (path, file) in tree {
@@ -250,7 +254,7 @@ pub fn publish(
         }
         hashes.insert(path.clone(), digest);
     }
-    let mut temp = tempfile::NamedTempFile::new_in(store)?;
+    let mut temp = tempfile::NamedTempFile::new_in(worker.unwrap_or(store))?;
     serde_json::to_writer(
         &mut temp,
         &Manifest {
@@ -260,8 +264,8 @@ pub fn publish(
         },
     )?;
     temp.as_file().sync_all()?;
-    let _ = dir.keep();
     temp.persist(pointer)?;
+    let _ = dir.keep();
     Ok(Report {
         target,
         generation,
