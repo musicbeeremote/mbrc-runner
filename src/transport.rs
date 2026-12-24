@@ -155,6 +155,16 @@ pub fn fetch(report: &Path, alias: &str, parent: &Path) -> Result<()> {
     Ok(())
 }
 
+fn recover_with_room(
+    recover: impl Fn() -> Result<()>,
+    make_room: impl FnOnce() -> Result<bool>,
+) -> Result<()> {
+    let Err(error) = recover() else {
+        return Ok(());
+    };
+    if make_room()? { recover() } else { Err(error) }
+}
+
 pub(crate) fn serve(
     root: &Path,
     profile: Option<&Path>,
@@ -223,7 +233,15 @@ pub(crate) fn serve(
     stage::validate(&request.tree)?;
     stage::check(root, true)?;
     let _guard = lock_worker(root)?;
-    lifecycle::recover(root)?;
+    recover_with_room(
+        || lifecycle::recover(root),
+        || {
+            if request.verify {
+                cache::make_room(root, &request.tree)?;
+            }
+            Ok(request.verify)
+        },
+    )?;
     let store = root.join("snapshots");
     let current = stage::current(&store)?;
     let mut hashes = Vec::with_capacity(request.tree.len());
@@ -423,6 +441,33 @@ mod tests {
 
     fn request() -> serde_json::Value {
         json!({"version":1,"target":"a".repeat(40),"tree":{"data":{"oid":"b".repeat(40),"bytes":3,"executable":false}}})
+    }
+
+    #[test]
+    fn recovery_retries_only_after_making_room() {
+        for (starts_full, reclaims, succeeds, attempts) in [
+            (false, true, true, 1),
+            (true, true, true, 2),
+            (true, false, false, 1),
+        ] {
+            let full = std::cell::Cell::new(starts_full);
+            let calls = std::cell::Cell::new(0);
+            let result = recover_with_room(
+                || {
+                    calls.set(calls.get() + 1);
+                    if full.get() {
+                        return Err("disk full".into());
+                    }
+                    Ok(())
+                },
+                || {
+                    full.set(!reclaims);
+                    Ok(reclaims)
+                },
+            );
+            assert_eq!(result.is_ok(), succeeds);
+            assert_eq!(calls.get(), attempts);
+        }
     }
 
     #[test]

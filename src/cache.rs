@@ -49,8 +49,7 @@ fn size(path: &Path) -> Result<u64> {
             let path = entry.path();
             if entry.file_type()?.is_dir() {
                 dirs.push(path)
-            } else {
-                stage::check(&path, false)?;
+            } else if entry.file_type()?.is_file() {
                 total = total.saturating_add(entry.metadata()?.len());
             }
         }
@@ -99,11 +98,10 @@ fn reclaim(root: &Path, usage: &Usage, required: u64) -> Result<()> {
     for base in profiles {
         for profile in ["debug", "release"] {
             let path = base.join(profile);
-            if !path.try_exists()? {
+            let incremental = path.join("incremental");
+            if stage::check(&path, true).is_err() || stage::check(&incremental, true).is_err() {
                 continue;
             }
-            stage::check(&path, true)?;
-            let incremental = path.join("incremental");
             let bytes = size(&incremental)?;
             if bytes > 0 {
                 fs::remove_dir_all(&incremental)?;
@@ -120,18 +118,24 @@ fn reclaim(root: &Path, usage: &Usage, required: u64) -> Result<()> {
     Ok(())
 }
 
-pub fn prepare(root: &Path, tree: &Tree, verify: bool) -> Result<Option<Shortage>> {
-    let bytes = tree
-        .values()
+fn footprint(tree: &Tree) -> u64 {
+    tree.values()
         .map(|file| file.bytes.next_multiple_of(4096) + 4096)
-        .sum::<u64>();
+        .sum()
+}
+
+pub fn make_room(root: &Path, tree: &Tree) -> Result<u64> {
+    let usage = inspect(root)?;
+    let required = usage.reserve_bytes + 2 * footprint(tree);
+    reclaim(root, &usage, required)?;
+    Ok(required)
+}
+
+pub fn prepare(root: &Path, tree: &Tree, verify: bool) -> Result<Option<Shortage>> {
     let required_bytes = if verify {
-        let usage = inspect(root)?;
-        let required = usage.reserve_bytes + 2 * bytes;
-        reclaim(root, &usage, required)?;
-        required
+        make_room(root, tree)?
     } else {
-        bytes + (64 << 20)
+        footprint(tree) + (64 << 20)
     };
     let available_bytes = available(root)?;
     Ok((available_bytes < required_bytes).then_some(Shortage {
@@ -184,13 +188,32 @@ mod tests {
     }
     #[cfg(unix)]
     #[test]
-    fn refuses_redirected_cache() {
+    fn ignores_nested_links_without_following_them() {
+        use std::os::unix::fs::symlink;
         let root = tempfile::tempdir().unwrap();
         let external = tempfile::tempdir().unwrap();
         let cache = root.path().join("cargo-cache");
-        fs::create_dir(&cache).unwrap();
+        fs::create_dir_all(cache.join("debug")).unwrap();
+        fs::write(cache.join("data"), b"abc").unwrap();
         fs::write(external.path().join("keep"), "keep").unwrap();
-        std::os::unix::fs::symlink(external.path(), cache.join("linked")).unwrap();
+        for link in ["linked", "release", "debug/incremental"] {
+            symlink(external.path(), cache.join(link)).unwrap();
+        }
+        symlink("missing", cache.join("dangling")).unwrap();
+        let mut stats = inspect(root.path()).unwrap();
+        assert_eq!(stats.cargo_bytes, 3);
+        stats.limit_bytes = 2;
+        reclaim(root.path(), &stats, 1).unwrap();
+        assert!(!cache.exists());
+        assert!(external.path().join("keep").exists());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn refuses_redirected_cache_root() {
+        let root = tempfile::tempdir().unwrap();
+        let external = tempfile::tempdir().unwrap();
+        fs::write(external.path().join("keep"), "keep").unwrap();
+        std::os::unix::fs::symlink(external.path(), root.path().join("cargo-cache")).unwrap();
         assert!(prepare(root.path(), &Tree::new(), true).is_err());
         assert!(external.path().join("keep").exists());
     }
