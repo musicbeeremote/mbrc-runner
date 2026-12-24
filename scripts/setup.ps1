@@ -11,6 +11,8 @@ if ($Maintenance) {
     $runner = Join-Path $env:ProgramFiles 'MusicBee Remote Runner\mbrc-runner.exe'
     $store = Join-Path $data 'store'
     $tasks = @{}
+    $addresses = @{Builder="127.0.0.1"}
+    $ports = @{Builder=44334;Broker=44333}
     foreach ($role in 'Builder','Broker') {
         $task = Get-ScheduledTask -TaskPath '\' -TaskName "MBRC-Runner-$role"
         $action = @($task.Actions)
@@ -21,6 +23,7 @@ if ($Maintenance) {
             if ($arguments -ne $expected) { throw 'Unexpected builder configuration' }
         } else {
             if ($arguments -notmatch '^quic-broker "([0-9.]+):44333" ') { throw 'Unexpected broker endpoint' }
+            $addresses.Broker = $Matches[1]
             $expected = 'quic-broker "{0}:44333" "{1}\broker\external" "127.0.0.1:44334" "{1}\broker\client"' -f $Matches[1],$data
             if ($arguments -ne $expected) { throw 'Unexpected broker configuration' }
         }
@@ -38,7 +41,27 @@ if ($Maintenance) {
             if ($tasks[$role].State -eq 'Ready') { Start-ScheduledTask -InputObject $tasks[$role] }
             Wait-State $role Running
         }
-        return
+        $owners = @{}
+        $stable = 0
+        for ($attempt=0; $attempt -lt 30; $attempt++) {
+            Start-Sleep -Seconds 1
+            foreach ($role in 'Builder','Broker') {
+                $task = Get-ScheduledTask -TaskPath '\' -TaskName "MBRC-Runner-$role"
+                if ($task.State -ne 'Running') { throw "$role stopped during startup" }
+                $endpoints = @(Get-NetUDPEndpoint -LocalAddress $addresses[$role] -LocalPort $ports[$role] -ErrorAction SilentlyContinue)
+                if (!$endpoints.Count -and !$owners.ContainsKey($role)) { continue }
+                if ($endpoints.Count -ne 1) { throw "Expected one UDP listener for $role" }
+                $owner = $endpoints[0].OwningProcess
+                if ((Get-Process -Id $owner).Path -ne $runner) { throw "Unexpected listener for $role" }
+                if ($owners.ContainsKey($role) -and $owners[$role] -ne $owner) { throw "$role restarted during startup" }
+                $owners[$role] = $owner
+            }
+            if ($owners.Count -eq 2) {
+                $stable++
+                if ($stable -ge 5) { return }
+            }
+        }
+        throw 'Timed out waiting for both worker listeners'
     }
     if ($tasks.Builder.State -ne 'Running' -or $tasks.Broker.State -ne 'Running') { throw 'Expected two running tasks' }
     $lock = [IO.File]::Open("$store\worker.lock",'Open','Read','None')

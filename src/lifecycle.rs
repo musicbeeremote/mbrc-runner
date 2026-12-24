@@ -9,6 +9,10 @@ fn valid(id: &str, prefix: &str) -> bool {
     })
 }
 
+pub fn valid_generation(id: &str) -> bool {
+    valid(id, "snapshot-")
+}
+
 pub fn validate_job(id: &str) -> Result<()> {
     if !valid(id, "job-") {
         return Err("invalid job ID".into());
@@ -119,7 +123,7 @@ fn read_history(root: &Path) -> Result<History> {
     }
     stage::check(&path, false)?;
     let history: History = serde_json::from_reader(fs::File::open(path)?)?;
-    if history.snapshots.iter().any(|id| !valid(id, "snapshot-"))
+    if history.snapshots.iter().any(|id| !valid_generation(id))
         || history.jobs.iter().any(|id| !valid(id, "job-"))
     {
         return Err("invalid retention entry".into());
@@ -129,9 +133,10 @@ fn read_history(root: &Path) -> Result<History> {
 
 fn write_history(root: &Path, history: &History) -> Result<()> {
     let mut temp = tempfile::NamedTempFile::new_in(root)?;
-    serde_json::to_writer(&mut temp, history)?;
+    serde_json::to_writer(&mut temp, history).map_err(std::io::Error::from)?;
     temp.as_file().sync_all()?;
-    temp.persist(root.join("history.json"))?;
+    temp.persist(root.join("history.json"))
+        .map_err(|e| e.error)?;
     Ok(())
 }
 
@@ -155,7 +160,7 @@ fn interrupted<'a>(root: &Path, job: Option<&'a str>) -> Result<Option<&'a str>>
 }
 
 pub fn track(root: &Path, generation: &str, job: Option<&str>) -> Result<()> {
-    if !valid(generation, "snapshot-") {
+    if !valid_generation(generation) {
         return Err("invalid snapshot ID".into());
     }
     if let Some(id) = job {
@@ -184,7 +189,7 @@ pub fn recover(root: &Path) -> Result<()> {
     }
     stage::check(&path, false)?;
     let Pending { generation, job } = serde_json::from_reader(fs::File::open(path)?)?;
-    if !valid(&generation, "snapshot-") {
+    if !valid_generation(&generation) {
         return Err("invalid pending generation".into());
     }
     if let Some(id) = &job {
@@ -193,7 +198,7 @@ pub fn recover(root: &Path) -> Result<()> {
     let store = root.join("snapshots");
     let pointer = store.join("current.json");
     let published = if pointer.try_exists()? {
-        stage::current(&store)?
+        stage::worker_current(&store)?
             .is_some_and(|current| current.generation.eq_ignore_ascii_case(&generation))
     } else {
         false

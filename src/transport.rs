@@ -162,7 +162,17 @@ fn recover_with_room(
     let Err(error) = recover() else {
         return Ok(());
     };
-    if make_room()? { recover() } else { Err(error) }
+    let disk_full = error.downcast_ref::<io::Error>().is_some_and(|e| {
+        matches!(
+            e.kind(),
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+        )
+    });
+    if disk_full && make_room()? {
+        recover()
+    } else {
+        Err(error)
+    }
 }
 
 pub(crate) fn serve(
@@ -243,7 +253,7 @@ pub(crate) fn serve(
         },
     )?;
     let store = root.join("snapshots");
-    let current = stage::current(&store)?;
+    let current = stage::worker_current(&store)?;
     let mut hashes = Vec::with_capacity(request.tree.len());
     let mut needed = Vec::with_capacity(request.tree.len());
     for name in request.tree.keys() {
@@ -456,7 +466,7 @@ mod tests {
                 || {
                     calls.set(calls.get() + 1);
                     if full.get() {
-                        return Err("disk full".into());
+                        return Err(io::Error::from(io::ErrorKind::StorageFull).into());
                     }
                     Ok(())
                 },
@@ -468,6 +478,96 @@ mod tests {
             assert_eq!(result.is_ok(), succeeds);
             assert_eq!(calls.get(), attempts);
         }
+    }
+
+    #[test]
+    fn recovery_never_reclaims_cache_for_invalid_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let pending = dir.path().join("pending.json");
+        std::fs::write(&pending, b"{").unwrap();
+        let error = recover_with_room(
+            || lifecycle::recover(dir.path()),
+            || panic!("unexpected cache reclamation"),
+        )
+        .unwrap_err();
+        assert!(error.is::<serde_json::Error>());
+        assert_eq!(std::fs::read(pending).unwrap(), b"{");
+        let err = recover_with_room(
+            || Err(io::Error::from(io::ErrorKind::PermissionDenied).into()),
+            || panic!(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    fn upload_fixture(root: &Path) -> String {
+        let mut bytes = frame(request());
+        bytes.extend(Sha256::digest(b"abc"));
+        bytes.extend(b"abc");
+        let mut output = vec![];
+        serve(root, None, bytes.as_slice(), &mut output).unwrap();
+        let mut response = output.as_slice();
+        assert_eq!(receive::<Vec<bool>>(&mut response).unwrap(), [true]);
+        let report: Response = receive(&mut response).unwrap();
+        let generation = report.sync.generation;
+        assert_eq!(
+            std::fs::read(root.join("snapshots").join(&generation).join("data")).unwrap(),
+            b"abc"
+        );
+        generation
+    }
+
+    #[test]
+    fn untracked_first_snapshot_is_preserved_and_does_not_block_sync() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp.path().join("snapshots");
+        let abandoned = store.join("snapshot-test01");
+        std::fs::create_dir_all(&abandoned).unwrap();
+        std::fs::write(abandoned.join("partial"), b"keep").unwrap();
+        assert!(stage::current(&store).is_err());
+        assert_ne!(upload_fixture(tmp.path()), "snapshot-test01");
+        assert_eq!(std::fs::read(abandoned.join("partial")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn stale_pointer_triggers_full_upload_with_or_without_pending_job() {
+        for pending in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let first = upload_fixture(root);
+            let store = root.join("snapshots");
+            std::fs::remove_dir_all(store.join(&first)).unwrap();
+            if pending {
+                std::fs::create_dir(root.join("job-test01")).unwrap();
+                lifecycle::track(root, &first, Some("job-test01")).unwrap();
+            }
+            let next = upload_fixture(root);
+            assert_ne!(first, next);
+            assert_eq!(stage::current(&store).unwrap().unwrap().generation, next);
+            assert!(!root.join("pending.json").exists());
+            if pending {
+                let history: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(root.join("history.json")).unwrap())
+                        .unwrap();
+                assert_eq!(history["jobs"], json!(["job-test01"]));
+                assert!(history["successful"].is_null());
+            }
+        }
+    }
+
+    #[test]
+    fn damaged_snapshot_metadata_fails_closed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp.path().join("snapshots");
+        std::fs::create_dir(&store).unwrap();
+        std::fs::write(store.join("unrelated"), b"keep").unwrap();
+        assert!(stage::worker_current(&store).is_err());
+        std::fs::write(store.join("current.json"), b"{").unwrap();
+        assert!(stage::worker_current(&store).is_err());
+        assert_eq!(std::fs::read(store.join("unrelated")).unwrap(), b"keep");
     }
 
     #[test]

@@ -177,7 +177,23 @@ impl Manifest {
     }
 }
 
+fn present(path: &Path) -> Result<bool> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub fn current(store: &Path) -> Result<Option<Manifest>> {
+    load_current(store, false)
+}
+
+pub fn worker_current(store: &Path) -> Result<Option<Manifest>> {
+    load_current(store, true)
+}
+
+fn load_current(store: &Path, worker: bool) -> Result<Option<Manifest>> {
     for ancestor in store.ancestors().skip(1).filter(|p| {
         !p.as_os_str().is_empty()
             && (p.has_root()
@@ -186,25 +202,41 @@ pub fn current(store: &Path) -> Result<Option<Manifest>> {
         check(ancestor, true)?;
     }
     let pointer = store.join("current.json");
-    let mut previous = None;
-    if store.try_exists()? {
-        check(store, true)?;
-        if fs::read_dir(store)?.next().is_some() {
-            check(&pointer, false)?;
-            let manifest: Manifest = serde_json::from_reader(fs::File::open(&pointer)?)?;
-            if !manifest
-                .generation
-                .strip_prefix("snapshot-")
-                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))
-            {
-                return Err("invalid snapshot generation".into());
-            }
-            previous = Some(manifest);
-        }
-    } else {
+    if !present(store)? {
         fs::create_dir(store)?;
+        return Ok(None);
     }
-    Ok(previous)
+    check(store, true)?;
+    if !present(&pointer)? {
+        for entry in fs::read_dir(store)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if !worker
+                || !name
+                    .to_str()
+                    .is_some_and(crate::lifecycle::valid_generation)
+            {
+                return Err("unrecognized contents in snapshot store without current.json".into());
+            }
+            check(&entry.path(), true)?;
+        }
+        return Ok(None);
+    }
+    check(&pointer, false)?;
+    let manifest: Manifest = serde_json::from_reader(fs::File::open(&pointer)?)?;
+    if !manifest
+        .generation
+        .strip_prefix("snapshot-")
+        .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+    {
+        return Err("invalid snapshot generation".into());
+    }
+    let generation = store.join(&manifest.generation);
+    if worker && !present(&generation)? {
+        return Ok(None);
+    }
+    check(&generation, true)?;
+    Ok(Some(manifest))
 }
 
 pub fn publish(

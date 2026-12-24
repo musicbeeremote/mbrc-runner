@@ -142,7 +142,9 @@ expected limited roles and command lines. Setup requires exclusive access
 to the existing worker lock, which an active job holds, and ignores markers
 left by interrupted builds.
 It attempts to restart the Builder and then the Broker after replacement or
-when leaving the installer. Check `mbrc-runner doctor` after the upgrade.
+when leaving the installer. Setup checks both tasks and their UDP listeners
+at one-second intervals. It requires five consecutive healthy observations
+with the same runner processes. Check `mbrc-runner doctor` after the upgrade.
 Silent upgrades, custom tasks and older installers need manual shutdown.
 
 Wait for builds to finish. For an isolated installation, run the following in
