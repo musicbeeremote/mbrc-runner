@@ -12,7 +12,9 @@ access to the profile and executable. Set the worker environment variable
 rustup and fnm installations in `cargo`, `rustup` and `bin`. Install MSBuild,
 .NET Framework 4.8 tooling, the .NET SDK, Git and the plugin's pinned Rust
 toolchain including the i686 MSVC target. Provision the web toolchain and
-dependency caches for the worker account.
+dependency caches for the worker account. The supplied profile checks the
+active Rust target list and searches for MSBuild with Visual Studio Installer
+and the standard edition paths before running the web setup.
 
 Only enable builds for trusted sources on an isolated, disposable VM. Code
 runs with the worker's privileges and has access to its writable caches, jobs
@@ -123,9 +125,16 @@ the lock until disconnected. Set session limits on the server and bound disk
 usage externally. After sync or verification, the worker updates
 `history.json` while holding the lock. It retains the two newest recorded
 generations and two newest recorded jobs, plus the latest recorded successful
-job if older. Earlier installations, unrecorded directories, abandoned
-transfers remain outside automatic cleanup. A retention
-failure emits a warning and can leave files for manual cleanup.
+job if older.
+
+Starting in 0.5.0 the worker records the snapshot and optional build directory
+in `pending.json` before writing their contents. The next sync or verification
+recovers under the same lock. It removes only the tracked unpublished snapshot,
+keeps the generation named by `current.json` and records interrupted builds
+without granting them successful status. An already recorded success remains
+available for fetch. If the journal conflicts with history, or retention fails,
+the request fails. Inspect the worker store before retrying. Older, untracked
+directories require manual review.
 
 Stop the worker before manual cleanup and preserve the generation named
 by `snapshots/current.json`. If a cached file
@@ -138,7 +147,7 @@ A framed request with `version` set to 4 and `check` set to true probes the work
 taking the build lock. The response includes `version`, `worker` (the package
 version) and `verification_enabled` (whether a profile was supplied).
 
-## Retrieve a verified plugin bundle (protocol v5, unreleased)
+## Retrieve a verified plugin bundle (protocol v5)
 
 Upgrade both the client and the verification worker before using this command.
 Version 0.1.0 does not produce the required hashes. Save the original report

@@ -142,6 +142,20 @@ fn execute(
 
 pub fn run(root: &Path, profile: &Path, snapshot: &Path, tree: &Tree) -> Result<Job> {
     let dir = tempfile::Builder::new().prefix("job-").tempdir_in(root)?;
+    let id = dir
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    crate::lifecycle::track(
+        root,
+        snapshot
+            .file_name()
+            .and_then(|v| v.to_str())
+            .ok_or("missing generation")?,
+        Some(&id),
+    )?;
     for path in tree.keys() {
         let dest = dir.path().join(path);
         fs::create_dir_all(dest.parent().unwrap())?;
@@ -153,7 +167,6 @@ pub fn run(root: &Path, profile: &Path, snapshot: &Path, tree: &Tree) -> Result<
         }
     }
     let path = dir.keep();
-    let id = path.file_name().unwrap().to_string_lossy().into_owned();
     let active = Active::start(root, &id)?;
     let mut job = Job {
         id,

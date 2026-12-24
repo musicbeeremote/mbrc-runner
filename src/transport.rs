@@ -155,7 +155,7 @@ pub fn fetch(report: &Path, alias: &str, parent: &Path) -> Result<()> {
     Ok(())
 }
 
-fn serve(
+pub(crate) fn serve(
     root: &Path,
     profile: Option<&Path>,
     mut input: impl Read,
@@ -223,6 +223,7 @@ fn serve(
     stage::validate(&request.tree)?;
     stage::check(root, true)?;
     let _guard = lock_worker(root)?;
+    lifecycle::recover(root)?;
     let store = root.join("snapshots");
     let current = stage::current(&store)?;
     let mut hashes = Vec::with_capacity(request.tree.len());
@@ -243,6 +244,7 @@ fn serve(
         request.target,
         &request.tree,
         current.as_ref(),
+        Some(root),
         |_, file| {
             let (required, expected) = entries.next().ok_or("missing digest")?;
             if !required {
@@ -266,13 +268,12 @@ fn serve(
     } else {
         None
     };
-    if let Err(error) = lifecycle::record(
+    lifecycle::record(
         root,
         &report.generation,
         job.as_ref().map(|j| (j.id.as_str(), j.passed)),
-    ) {
-        eprintln!("retention failed: {error}");
-    }
+    )?;
+    lifecycle::complete(root)?;
     send(&mut output, &Response { sync: report, job })
 }
 

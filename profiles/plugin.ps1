@@ -32,6 +32,23 @@ switch ($Stage) {
         foreach ($tool in 'cargo', 'rustup', 'dotnet', 'git', 'fnm') {
             if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing tool $tool" }
         }
+        $targets = & "$tools\cargo\bin\rustup.exe" target list --installed
+        if ($LASTEXITCODE -or 'i686-pc-windows-msvc' -notin $targets) { throw 'Install the i686-pc-windows-msvc target for the pinned Rust toolchain' }
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        $msbuild = $null
+        if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
+            $msbuild = & $vswhere -latest -prerelease -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+        }
+        if (!$msbuild -or !(Test-Path -LiteralPath $msbuild -PathType Leaf)) {
+            $candidates = foreach ($base in $env:ProgramFiles,${env:ProgramFiles(x86)}) {
+                foreach ($year in '18','2022') {
+                    foreach ($edition in 'Community','Professional','Enterprise','BuildTools') {
+                        "$base\Microsoft Visual Studio\$year\$edition\MSBuild\Current\Bin\MSBuild.exe"
+                    }
+                }
+            }
+            if (!($candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1)) { throw 'Install the MSBuild component of Visual Studio or Build Tools' }
+        }
         & "$tools\bin\fnm.exe" env --shell powershell | Out-String | Invoke-Expression
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         $version = (Get-Content 'packages\web-app\.nvmrc' -Raw).Trim()

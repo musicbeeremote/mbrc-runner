@@ -154,6 +154,7 @@ Section "Desktop tray" Tray
   CreateDirectory "$SMPROGRAMS\MBRC Desktop"
   CreateShortcut "$SMPROGRAMS\MBRC Desktop\MBRC Desktop.lnk" "$INSTDIR\mbrc-tray.exe"
   CreateShortcut "$SMPROGRAMS\MBRC Desktop\Desktop settings.lnk" "$INSTDIR\mbrc-tray.exe" "--setup"
+  CreateShortcut "$SMPROGRAMS\MBRC Desktop\Desktop diagnostics.lnk" "$INSTDIR\mbrc-tray.exe" "--diagnose"
   CreateShortcut "$SMPROGRAMS\MBRC Desktop\Remove my desktop settings.lnk" "$INSTDIR\mbrc-tray.exe" "--remove"
 SectionEnd
 
@@ -183,6 +184,7 @@ Section "Uninstall"
   trayRemoved:
   Delete "$SMPROGRAMS\MBRC Desktop\MBRC Desktop.lnk"
   Delete "$SMPROGRAMS\MBRC Desktop\Desktop settings.lnk"
+  Delete "$SMPROGRAMS\MBRC Desktop\Desktop diagnostics.lnk"
   Delete "$SMPROGRAMS\MBRC Desktop\Remove my desktop settings.lnk"
   RMDir "$SMPROGRAMS\MBRC Desktop"
   Delete "$INSTDIR\scripts\tray-dialog.ps1"

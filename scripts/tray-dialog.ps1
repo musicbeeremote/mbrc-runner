@@ -109,6 +109,7 @@ function Show-Settings {
                 [Windows.Forms.MessageBox]::Show($_.Exception.Message,'MBRC Desktop') | Out-Null
             }
         }
+        exit 2
     } finally { $form.Dispose() }
 }
 
