@@ -572,6 +572,20 @@ fn exercise_quic(brokered: bool) {
             count
         );
     }
+    let clean = |identity: &Path| {
+        Command::new(runner)
+            .env("MBRC_QUIC_IDENTITY", identity)
+            .args(["cache", &addr, "--clean"])
+            .output()
+            .unwrap()
+    };
+    let cache = store.path().join("cargo-cache");
+    fs::create_dir(&cache).unwrap();
+    fs::write(cache.join("object"), b"cached").unwrap();
+    assert!(!clean(&outsider).status.success());
+    assert!(cache.exists());
+    #[cfg(windows)]
+    assert!(!clean(&client).status.success());
     #[cfg(unix)]
     {
         let mut job = Command::new(runner)
@@ -588,6 +602,8 @@ fn exercise_quic(brokered: bool) {
         let id = event.strip_prefix("Job ").unwrap();
         assert_eq!(events.next().unwrap().unwrap(), "Running build");
         assert_eq!(events.next().unwrap().unwrap(), "stage-started");
+        assert!(!clean(&client).status.success());
+        assert!(cache.join("object").is_file());
         let cancel = Command::new(runner)
             .env("MBRC_QUIC_IDENTITY", &client)
             .arg("cancel")
@@ -620,6 +636,16 @@ fi
 "#,
         )
         .unwrap();
+        let cleaned = clean(&client);
+        assert!(
+            cleaned.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cleaned.stderr)
+        );
+        let report: Value = serde_json::from_slice(&cleaned.stdout).unwrap();
+        assert_eq!(report["before"]["cargo_bytes"], 6);
+        assert_eq!(report["after"]["cargo_bytes"], 0);
+        assert!(!cache.exists());
         let verified = Command::new(runner)
             .env("MBRC_QUIC_IDENTITY", &client)
             .arg("verify")

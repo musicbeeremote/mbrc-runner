@@ -78,6 +78,24 @@ pub fn inspect(root: &Path) -> Result<Usage> {
     })
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cleanup {
+    pub before: Usage,
+    pub after: Usage,
+}
+
+pub fn clean(root: &Path) -> Result<Cleanup> {
+    let before = inspect(root)?;
+    let dir = root.join("cargo-cache");
+    if dir.try_exists()? {
+        stage::check(&dir, true)?;
+        fs::remove_dir_all(dir)?;
+    }
+    let after = inspect(root)?;
+    Ok(Cleanup { before, after })
+}
+
 fn reclaim(root: &Path, usage: &Usage, required: u64) -> Result<()> {
     if usage.cargo_bytes == 0
         || (usage.cargo_bytes <= usage.limit_bytes && usage.available_bytes >= required)
@@ -218,6 +236,8 @@ mod tests {
         fs::write(external.path().join("keep"), "keep").unwrap();
         std::os::unix::fs::symlink(external.path(), root.path().join("cargo-cache")).unwrap();
         assert!(prepare(root.path(), &Tree::new(), true).is_err());
+        assert!(clean(root.path()).is_err());
+        assert_eq!(fs::read(external.path().join("keep")).unwrap(), b"keep");
         assert!(external.path().join("keep").exists());
     }
 }

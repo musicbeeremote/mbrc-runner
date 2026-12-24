@@ -193,7 +193,7 @@ pub fn worker_current(store: &Path) -> Result<Option<Manifest>> {
     load_current(store, true)
 }
 
-fn load_current(store: &Path, worker: bool) -> Result<Option<Manifest>> {
+pub fn check_ancestors(store: &Path) -> Result<()> {
     for ancestor in store.ancestors().skip(1).filter(|p| {
         !p.as_os_str().is_empty()
             && (p.has_root()
@@ -201,6 +201,11 @@ fn load_current(store: &Path, worker: bool) -> Result<Option<Manifest>> {
     }) {
         check(ancestor, true)?;
     }
+    Ok(())
+}
+
+fn load_current(store: &Path, worker: bool) -> Result<Option<Manifest>> {
+    check_ancestors(store)?;
     let pointer = store.join("current.json");
     if !present(store)? {
         fs::create_dir(store)?;
