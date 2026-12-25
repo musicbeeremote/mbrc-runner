@@ -7,6 +7,10 @@ $profilePath = Join-Path $install 'profiles\plugin.ps1'
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use administrator PowerShell' }
 
+function Get-RoleProgram($Role) {
+    Join-Path (Split-Path $runner) "mbrc-$($Role.ToLowerInvariant()).exe"
+}
+
 if ($Maintenance) {
     $runner = Join-Path $env:ProgramFiles 'MusicBee Remote Runner\mbrc-runner.exe'
     $store = Join-Path $data 'store'
@@ -16,7 +20,7 @@ if ($Maintenance) {
     foreach ($role in 'Builder','Broker') {
         $task = Get-ScheduledTask -TaskPath '\' -TaskName "MBRC-Runner-$role"
         $action = @($task.Actions)
-        if ($action.Count -ne 1 -or $action[0].Execute -ne $runner -or $task.Principal.RunLevel -ne 'Limited') { throw "Expected a single limited $role task using $runner" }
+        if ($action.Count -ne 1 -or $action[0].Execute -notin @($runner,(Get-RoleProgram $role)) -or $task.Principal.RunLevel -ne 'Limited') { throw "Expected a single limited $role task using the CLI or its role executable" }
         $arguments = $action[0].Arguments
         if ($role -eq 'Builder') {
             $expected = 'quic-listen "127.0.0.1:44334" "{0}\builder\server" "{0}\store" --profile "{1}\profiles\plugin.ps1"' -f $data,(Split-Path $runner)
@@ -52,7 +56,7 @@ if ($Maintenance) {
                 if (!$endpoints.Count -and !$owners.ContainsKey($role)) { continue }
                 if ($endpoints.Count -ne 1) { throw "Expected one UDP listener for $role" }
                 $owner = $endpoints[0].OwningProcess
-                if ((Get-Process -Id $owner).Path -ne $runner) { throw "Unexpected listener for $role" }
+                if ((Get-Process -Id $owner).Path -ne $tasks[$role].Actions.Execute) { throw "Unexpected listener for $role" }
                 if ($owners.ContainsKey($role) -and $owners[$role] -ne $owner) { throw "$role restarted during startup" }
                 $owners[$role] = $owner
             }
@@ -114,7 +118,7 @@ function Get-NextStep {
     foreach ($role in 'Builder','Broker') {
         $task = Get-ScheduledTask -TaskName "MBRC-Runner-$role" -ErrorAction SilentlyContinue
         if (!$task) { return 'workers' }
-        if ($task.State -ne 'Running' -or $task.Actions.Execute -ne $runner) {
+        if ($task.State -ne 'Running' -or $task.Actions.Execute -notin @($runner,(Get-RoleProgram $role))) {
             Write-Host "Inspect the existing $role startup task before continuing."
             return 'quit'
         }
@@ -132,10 +136,10 @@ function Read-Address($Prompt) {
     if ($value.AddressFamily -ne 'InterNetwork' -or $value.GetAddressBytes()[0] -in 0,127 -or $value.GetAddressBytes()[0] -ge 224) { throw 'Expected a unicast IPv4 address' }
     $value.IPAddressToString
 }
-function Add-Endpoint($Role,$Port) {
+function Add-Endpoint($Role,$Port,$Program) {
     $name = "MBRC-Runner-$Role"
     if (Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue) { throw "Rule $name exists. Inspect it before changing access." }
-    New-NetFirewallRule -Name $name -DisplayName $name -Action Allow -Direction Inbound -Protocol UDP -Program $runner -LocalAddress $local -RemoteAddress $client -LocalPort $Port -Profile Private | Out-Null
+    New-NetFirewallRule -Name $name -DisplayName $name -Action Allow -Direction Inbound -Protocol UDP -Program $Program -LocalAddress $local -RemoteAddress $client -LocalPort $Port -Profile Private | Out-Null
 }
 function Read-Account($Role) {
     $suggested = @{Builder='mbrc-build';Broker='mbrc-broker';Desktop='mbrc-agent'}[$Role]
@@ -172,8 +176,11 @@ $client = Read-Address 'Linux peer IPv4 address'
 $interface = Get-NetIPAddress -IPAddress $local -AddressFamily IPv4
 if ((Get-NetConnectionProfile -InterfaceIndex $interface.InterfaceIndex).NetworkCategory -ne 'Private') { throw 'Use a trusted private network' }
 if ($mode -eq 'desktop') {
-    if ((Read-Host "Allow only $client to reach $runner at ${local}:44335 UDP? Type allow") -ne 'allow') { return }
-    Add-Endpoint Desktop 44335
+    $listener = Get-RoleProgram Desktop
+    if (!(Test-Path -LiteralPath $listener -PathType Leaf)) { throw "Missing $listener" }
+    if ((Read-Host "Allow only $client to reach $listener at ${local}:44335 UDP? Type allow") -ne 'allow') { return }
+    Add-Endpoint Desktop 44335 $listener
+    if (!(Test-Path -LiteralPath "$install\desktop-listener.enabled")) { New-Item -ItemType File -Path "$install\desktop-listener.enabled" | Out-Null }
     if (Test-Path "$install\mbrc-tray.exe") { Write-Host 'Open MusicBee Remote Runner Tray from the Start menu without elevation.' }
     else { Write-Host 'Run scripts\start-desktop.ps1 in the limited desktop session.' }
     return
@@ -192,11 +199,11 @@ foreach ($role in 'Builder','Broker') {
     $account = "$env:COMPUTERNAME\$($user.Name)"
     $task = Get-ScheduledTask -TaskName "MBRC-Runner-$role" -ErrorAction SilentlyContinue
     if ($task) {
-        if ($task.State -ne "Running" -or $task.Actions.Execute -ne $runner) { throw "Inspect existing $role task before retrying" }
+        if ($task.State -ne "Running" -or $task.Actions.Execute -notin @($runner,(Get-RoleProgram $role))) { throw "Inspect existing $role task before retrying" }
         Write-Host "Keeping running $role task"
         continue
     }
-    $options = @{Role=$role;Account=$account;Runner=$runner}
+    $options = @{Role=$role;Account=$account;Runner=(Get-RoleProgram $role)}
     if ($role -eq 'Builder') {
         $options += @{Store="$data\store";BuildProfile=$profilePath;Identity="$folder\server";Address='127.0.0.1:44334'}
     } else {
@@ -207,5 +214,7 @@ foreach ($role in 'Builder','Broker') {
     $credential = Get-Credential -UserName $account -Message "Register $role startup task"
     & "$PSScriptRoot\register-quic.ps1" @options -Credential $credential -Apply
 }
-if ((Read-Host "Allow only $client to reach $runner at ${local}:44333 UDP? Type allow") -eq 'allow') { Add-Endpoint Broker 44333 }
+$brokerProgram = (Get-ScheduledTask -TaskPath '\' -TaskName 'MBRC-Runner-Broker').Actions.Execute
+if ($brokerProgram -notin @($runner,(Get-RoleProgram Broker))) { throw 'Unexpected broker program' }
+if ((Read-Host "Allow only $client to reach $brokerProgram at ${local}:44333 UDP? Type allow") -eq 'allow') { Add-Endpoint Broker 44333 $brokerProgram }
 Show-Checks

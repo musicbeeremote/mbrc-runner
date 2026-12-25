@@ -10,7 +10,7 @@ use rustls::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    env, fs,
+    fs,
     io::{self, Read, Write},
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -411,12 +411,18 @@ pub fn broker(addr: SocketAddr, dir: &Path, address: SocketAddr, identity: &Path
     )
 }
 
-pub fn listen(addr: SocketAddr, dir: &Path, root: &Path, profile: Option<&Path>) -> Result<()> {
+pub fn listen(
+    addr: SocketAddr,
+    dir: &Path,
+    root: &Path,
+    profile: Option<&Path>,
+    executable: PathBuf,
+) -> Result<()> {
     stage::check(root, true)?;
     if dir.canonicalize()?.starts_with(root.canonicalize()?) {
         return Err("keep identity outside worker root".into());
     }
-    let mut worker = std::process::Command::new(env::current_exe()?);
+    let mut worker = std::process::Command::new(executable);
     worker.arg("worker").arg(root);
     if let Some(profile) = profile {
         worker.arg("--profile").arg(profile);
@@ -424,13 +430,13 @@ pub fn listen(addr: SocketAddr, dir: &Path, root: &Path, profile: Option<&Path>)
     serve(addr, dir, Backend::Worker(worker))
 }
 
-pub fn desktop(addr: SocketAddr, dir: &Path, root: &Path) -> Result<()> {
+pub fn desktop(addr: SocketAddr, dir: &Path, root: &Path, executable: PathBuf) -> Result<()> {
     stage::check(root, true)?;
     stage::check(&root.join("MusicBee.exe"), false)?;
     if !root.is_absolute() || dir.canonicalize()?.starts_with(root.canonicalize()?) {
         return Err("use an absolute portable directory and separate identity".into());
     }
-    let mut worker = std::process::Command::new(env::current_exe()?);
+    let mut worker = std::process::Command::new(executable);
     worker.arg("desktop-worker").arg(root);
     serve(addr, dir, Backend::Worker(worker))
 }

@@ -41,7 +41,10 @@ try {
         }
         $simulation = @{polls=0;mode='healthy'}
         function Start-Sleep($Seconds,$Milliseconds) {}
-        function Get-Process($Id) { [pscustomobject]@{Path="$Install\mbrc-runner.exe"} }
+        function Get-Process($Id) {
+            $name = if ($Id -eq 44333) { 'Broker' } else { 'Builder' }
+            [pscustomobject]@{Path=$fake["MBRC-Runner-$name"].Actions.Execute}
+        }
         function Get-NetUDPEndpoint($LocalAddress,$LocalPort,$ErrorAction) {
             $simulation.polls++
             if ($simulation.mode -eq 'stopped') { $fake['MBRC-Runner-Builder'].State = 'Ready' }
@@ -52,6 +55,13 @@ try {
         & "$Install\scripts\setup.ps1" -Maintenance Pause
         if (@($fake.Values | Where-Object State -ne Ready).Count) { throw 'Fresh workers still running' }
         & "$Install\scripts\setup.ps1" -Maintenance Resume
+        $fake['MBRC-Runner-Builder'].Actions.Execute = "$Install\mbrc-broker.exe"
+        $rejected = $false
+        try { & "$Install\scripts\setup.ps1" -Maintenance Pause } catch { $rejected = $true }
+        if (!$rejected) { throw 'Wrong task executable accepted' }
+        foreach ($role in 'Builder','Broker') {
+            $fake["MBRC-Runner-$role"].Actions.Execute = "$Install\mbrc-$($role.ToLowerInvariant()).exe"
+        }
         $simulation.polls = 0
         $busy = [IO.File]::Open("$data\store\worker.lock",'Open','Write','None')
         $rejected = $false

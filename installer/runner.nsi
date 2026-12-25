@@ -90,14 +90,23 @@ Function OfferTrayExit
   done:
 FunctionEnd
 
+!macro CheckWorker File
+  IfFileExists "$INSTDIR\${File}" 0 next_${File}
+  System::Call 'kernel32::CreateFileW(w "$INSTDIR\${File}", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r0'
+  ${If} $0 == -1
+    Goto pauseWorkers
+  ${EndIf}
+  System::Call 'kernel32::CloseHandle(p r0)'
+  next_${File}:
+!macroend
+
 Function OfferPause
   IfSilent done
-  IfFileExists "$INSTDIR\mbrc-runner.exe" 0 done
-  System::Call 'kernel32::CreateFileW(w "$INSTDIR\mbrc-runner.exe", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r0'
-  ${If} $0 != -1
-    System::Call 'kernel32::CloseHandle(p r0)'
-    Return
-  ${EndIf}
+  !insertmacro CheckWorker "mbrc-runner.exe"
+  !insertmacro CheckWorker "mbrc-broker.exe"
+  !insertmacro CheckWorker "mbrc-builder.exe"
+  Return
+  pauseWorkers:
   MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Pause the isolated Broker and Builder tasks for this upgrade? Setup checks for an idle worker and restarts the tasks afterwards." IDNO done
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
@@ -130,11 +139,20 @@ Section "Runner"
   SectionIn RO
   Call OfferTrayExit
   !insertmacro CheckIdle "mbrc-tray.exe"
+  !insertmacro CheckIdle "mbrc-tray-agent.exe"
   Call OfferPause
   !insertmacro CheckIdle "mbrc-runner.exe"
+  !insertmacro CheckIdle "mbrc-worker.exe"
+  !insertmacro CheckIdle "mbrc-desktop.exe"
+  !insertmacro CheckIdle "mbrc-builder.exe"
+  !insertmacro CheckIdle "mbrc-broker.exe"
   SetOutPath "$INSTDIR"
   SetOverwrite on
   File "${SOURCE}\mbrc-runner.exe"
+  File "${SOURCE}\mbrc-worker.exe"
+  File "${SOURCE}\mbrc-desktop.exe"
+  File "${SOURCE}\mbrc-builder.exe"
+  File "${SOURCE}\mbrc-broker.exe"
   File "${SOURCE}\LICENSE"
   File "${SOURCE}\THIRD-PARTY-NOTICES.txt"
   File "${SOURCE}\README.md"
@@ -171,6 +189,7 @@ Section "Runner tray" Tray
   SetShellVarContext all
   SetOutPath "$INSTDIR"
   File "${SOURCE}\mbrc-tray.exe"
+  File "${SOURCE}\mbrc-tray-agent.exe"
   SetOutPath "$INSTDIR\scripts"
   File "${SOURCE}\scripts\tray-dialog.ps1"
   SetOutPath "$INSTDIR"
@@ -201,7 +220,12 @@ FunctionEnd
 
 Section "Uninstall"
   !insertmacro CheckIdle "mbrc-runner.exe"
+  !insertmacro CheckIdle "mbrc-worker.exe"
+  !insertmacro CheckIdle "mbrc-desktop.exe"
+  !insertmacro CheckIdle "mbrc-builder.exe"
+  !insertmacro CheckIdle "mbrc-broker.exe"
   !insertmacro CheckIdle "mbrc-tray.exe"
+  !insertmacro CheckIdle "mbrc-tray-agent.exe"
   SetShellVarContext all
   IfFileExists "$INSTDIR\mbrc-tray.exe" 0 trayRemoved
   ClearErrors
@@ -215,6 +239,11 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\MusicBee Remote Runner\Tray diagnostics.lnk"
   Delete "$SMPROGRAMS\MusicBee Remote Runner\Remove my tray settings.lnk"
   RMDir "$SMPROGRAMS\MusicBee Remote Runner"
+  Delete "$INSTDIR\mbrc-broker.exe"
+  Delete "$INSTDIR\mbrc-builder.exe"
+  Delete "$INSTDIR\mbrc-desktop.exe"
+  Delete "$INSTDIR\mbrc-worker.exe"
+  Delete "$INSTDIR\mbrc-tray-agent.exe"
   Delete "$INSTDIR\scripts\tray-dialog.ps1"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MBRC Desktop"
   SetRegView 64
