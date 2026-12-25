@@ -203,10 +203,10 @@ fn launch_session(s: &Settings, progress: &dyn Fn(&str), use_saved: bool) -> Res
     if username()?.eq_ignore_ascii_case(&s.account) {
         return Err("Choose a separate limited test account.".into());
     }
-    let exe = std::env::current_exe()?;
+    let exe = std::env::current_exe()?.with_file_name("mbrc-tray-agent.exe");
     let cwd = wide(exe.parent().ok_or("Invalid installation")?);
     let application = wide(&exe);
-    let mut command = wide(format!("mbrc-tray.exe --agent {}", s.encode()?));
+    let mut command = wide(format!("mbrc-tray-agent.exe --agent {}", s.encode()?));
     if command.len() > 1024 {
         return Err("Shorten the portable path or share name.".into());
     }

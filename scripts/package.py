@@ -102,10 +102,11 @@ def package(platform, binary, dist, version):
             dest.parent.mkdir(exist_ok=True)
             shutil.copyfile(ROOT / file, dest)
         if windows:
-            tray = binary.with_name("mbrc-tray.exe")
             if version != tomllib.loads((ROOT / "tray/Cargo.toml").read_text())["package"]["version"]:
                 raise SystemExit("Tray package version mismatch")
-            shutil.copy2(tray, stage / tray.name)
+            for role in ("broker", "builder", "desktop", "worker", "tray", "tray-agent"):
+                component = binary.with_name(f"mbrc-{role}.exe")
+                shutil.copy2(component, stage / component.name)
             with zipfile.ZipFile(dist / f"{name}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
                 for file in sorted(stage.rglob("*")):
                     if file.is_file():

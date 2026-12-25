@@ -19,9 +19,22 @@ if ((Get-FileHash "$root\mbrc-runner.exe").Hash -ne $hash) { throw 'Installed bi
 if ((& "$root\mbrc-runner.exe" --version) -ne $version) { throw 'Version mismatch' }
 if ((Get-ItemProperty $registry).DisplayVersion -ne $version.Split(' ')[1]) { throw 'Registry mismatch' }
 & "$PSScriptRoot\test-plugin.ps1" -Installer "$root\scripts\install-plugin.ps1"
-foreach ($binary in 'mbrc-runner.exe', 'mbrc-tray.exe') {
+$roles = @{
+    'mbrc-runner.exe'=''
+    'mbrc-broker.exe'=' Broker'
+    'mbrc-builder.exe'=' Builder'
+    'mbrc-desktop.exe'=' Desktop Listener'
+    'mbrc-worker.exe'=' Worker'
+    'mbrc-tray.exe'=' Tray Launcher'
+    'mbrc-tray-agent.exe'=' Tray'
+}
+foreach ($binary in $roles.Keys) {
+    $expected = (Get-FileHash "target/release/$binary").Hash
+    foreach ($directory in $root,$portable.DirectoryName) {
+        if ((Get-FileHash (Join-Path $directory $binary)).Hash -ne $expected) { throw "Binary mismatch for $binary" }
+    }
     $info = (Get-Item "$root\$binary").VersionInfo
-    $description = if ($binary -eq 'mbrc-tray.exe') { 'MusicBee Remote Runner Tray' } else { 'MusicBee Remote Runner' }
+    $description = 'MusicBee Remote Runner' + $roles[$binary]
     if ($info.FileDescription -ne $description -or $info.OriginalFilename -ne $binary -or
         $info.ProductName -ne 'MusicBee Remote Runner' -or $info.CompanyName -ne 'MusicBee Remote' -or
         $info.FileVersion -ne $version.Split(' ')[1] -or $info.ProductVersion -ne $info.FileVersion) {
@@ -38,11 +51,10 @@ $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'MusicBee
 $diagnostics = Join-Path (Split-Path $shortcut) 'Tray diagnostics.lnk'
 if (!(Test-Path -LiteralPath $diagnostics)) { throw 'Tray diagnostics shortcut missing' }
 if (!(Test-Path -LiteralPath $shortcut)) { throw 'Tray shortcut missing' }
-foreach ($copy in $tray, (Join-Path $portable.DirectoryName 'mbrc-tray.exe')) {
-    if ((Get-FileHash $copy).Hash -ne (Get-FileHash 'target/release/mbrc-tray.exe').Hash) { throw 'Tray binary mismatch' }
+foreach ($program in $tray,"$root\mbrc-tray-agent.exe") {
+    $check = Start-Process $program -ArgumentList '--self-test' -PassThru
+    if (!$check.WaitForExit(15000) -or $check.ExitCode -ne 0) { throw "Native tray test failed for $program" }
 }
-$check = Start-Process $tray -ArgumentList '--self-test' -PassThru
-if (!$check.WaitForExit(15000) -or $check.ExitCode -ne 0) { throw 'Native tray test failed' }
 & powershell.exe -STA -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$root\scripts\tray-dialog.ps1" Test
 if ($LASTEXITCODE) { throw 'Tray settings dialog test failed' }
 foreach ($path in 'scripts\tray-dialog.ps1', 'profiles\plugin.ps1', 'scripts\setup.ps1', 'scripts\start-desktop.ps1', 'scripts\desktop-action.ps1', 'scripts\register-quic.ps1', 'scripts\initialize-roles.ps1', 'scripts\install-plugin.ps1', 'docs\isolation.md', 'docs\setup.md') {
@@ -61,3 +73,6 @@ $process = Start-Process "$root\uninstall.exe" -ArgumentList '/S' -Wait -PassThr
 if ($process.ExitCode -ne 0 -or (Test-Path $registry) -or (Test-Path "$root\mbrc-runner.exe")) { throw 'Uninstall failed' }
 if ((Test-Path $tray) -or (Test-Path $shortcut) -or (Test-Path $diagnostics)) { throw 'Tray uninstall failed' }
 if ((Get-Content "$root\profiles\tools.txt") -ne 'synthetic') { throw 'Operator settings removed' }
+foreach ($binary in $roles.Keys) {
+    if (Test-Path (Join-Path $root $binary)) { throw "Uninstall left $binary" }
+}
