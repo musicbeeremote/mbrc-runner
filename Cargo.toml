@@ -1,4 +1,5 @@
 [package]
+default-run = "mbrc-runner"
 name = "mbrc-runner"
 version = "0.5.0"
 edition = "2024"

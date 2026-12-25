@@ -52,7 +52,7 @@ fn script(action: &str) -> Result<bool> {
     Ok(true)
 }
 
-pub fn run() -> Result<u8> {
+pub fn run(agent: bool) -> Result<u8> {
     let args: Vec<_> = env::args().skip(1).collect();
     if args == ["--version"] {
         println!("mbrc-tray {}", env!("CARGO_PKG_VERSION"));
@@ -62,6 +62,9 @@ pub fn run() -> Result<u8> {
         installed("mbrc-runner.exe")?;
         installed("scripts/tray-dialog.ps1")?;
         return ui::smoke();
+    }
+    if agent != matches!(args.as_slice(), [mode,_] if mode=="--agent") {
+        return Err("Invalid tray role".into());
     }
     let user = native::username()?;
     let private = native::private_dir()?;
@@ -215,8 +218,19 @@ impl Companion {
             .create(true)
             .append(true)
             .open(path)?;
+        let program = if self
+            .runner
+            .with_file_name("desktop-listener.enabled")
+            .try_exists()?
+        {
+            installed("mbrc-desktop.exe")?
+        } else {
+            self.runner.clone()
+        };
         self.listener = Some(
-            self.command()
+            Command::new(&program)
+                .creation_flags(CREATE_NO_WINDOW)
+                .current_dir(program.parent().unwrap())
                 .arg("quic-desktop")
                 .arg(format!("{}:44335", self.settings.address))
                 .arg(self.identity())

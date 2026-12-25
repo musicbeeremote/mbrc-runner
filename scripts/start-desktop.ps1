@@ -28,6 +28,9 @@ try {
         if ($LASTEXITCODE) { throw 'Mapping failed' }
         $mapped = $true
     }
+    if (Test-Path -LiteralPath (Join-Path (Split-Path $runner) 'desktop-listener.enabled') -PathType Leaf) {
+        $runner = Join-Path (Split-Path $runner) 'mbrc-desktop.exe'
+    }
     & $runner quic-desktop "${Address}:44335" $identity $PortableRoot
     if ($LASTEXITCODE) { throw 'Desktop companion stopped' }
 } finally {
