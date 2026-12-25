@@ -142,6 +142,43 @@ can ask a compatible MusicBee Remote Runner Tray in the current session to exit.
 Confirm the MusicBee prompt if shown. If the tray is busy, wait for the
 operation to finish, exit manually and select **Retry**.
 
+### Windows processes
+
+New guided installations use these executables in the installation directory.
+Keep them together when using the portable ZIP. Linux still uses one CLI.
+
+| Process | Purpose |
+| --- | --- |
+| `mbrc-runner.exe` | CLI, pairing, and compatibility with existing tasks |
+| `mbrc-broker.exe` | Broker on UDP 44333 |
+| `mbrc-builder.exe` | Builder on loopback UDP 44334 |
+| `mbrc-desktop.exe` | Desktop listener on UDP 44335 |
+| `mbrc-worker.exe` | Processes a build or desktop request under its listener's account |
+| `mbrc-tray.exe` | Tray launcher in your regular Windows session |
+| `mbrc-tray-agent.exe` | Tray icon and controls under the limited test account |
+
+The installer leaves existing task actions and firewall rules intact. A legacy
+task can continue using `mbrc-runner.exe` and will spawn that same executable
+for requests. The two tray processes switch automatically on the next launch.
+
+To migrate a standard installation after upgrading, exit the tray and stop
+idle tasks as described below. In Task Scheduler edit only the program path
+of each Builder and Broker action to use the corresponding executable above.
+Preserve arguments, account, working directory and limited privileges.
+In Windows Firewall change only the program path of the existing
+`MBRC-Runner-Broker` and `MBRC-Runner-Desktop` rules to the new broker and
+desktop listener respectively. Keep the port, Private profile and peer
+address restrictions. No inbound rule is needed for the loopback builder.
+
+Once the desktop rule targets `mbrc-desktop.exe`, create an empty file named
+`desktop-listener.enabled` in the installation directory as administrator.
+Guided desktop setup does this at rule creation. The marker stays with the
+operator configuration across reinstalls. Restart both tasks and the tray,
+then check `mbrc-runner doctor`. To roll back, stop the same processes,
+restore the old task and firewall paths and remove the marker.
+
+### Pausing workers during upgrades
+
 From 0.5.0 interactive setup can offer to pause the
 standard isolated Broker and Builder tasks. Both must be running with the
 expected limited roles and command lines. Setup requires exclusive access

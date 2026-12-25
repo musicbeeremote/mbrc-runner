@@ -421,7 +421,11 @@ fn exercise_quic(brokered: bool) {
     assert!(enroll(&server, &client, &client_hash));
     assert!(enroll(&client, &server, &server_hash));
     assert!(enroll(&outsider, &server, &server_hash));
-    let mut start = Command::new(runner);
+    let mut start = Command::new(if brokered {
+        env!("CARGO_BIN_EXE_mbrc-builder")
+    } else {
+        runner
+    });
     start
         .args(["quic-listen", "127.0.0.1:0"])
         .arg(if brokered {
@@ -452,7 +456,7 @@ fn exercise_quic(brokered: bool) {
         let local = dir.path().join("local");
         let backend = addr.strip_prefix("quic://").unwrap();
         let launch = |target: &str, id: &Path| {
-            let mut cmd = Command::new(runner);
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_mbrc-broker"));
             cmd.args(["quic-broker", "127.0.0.1:0"])
                 .arg(&server)
                 .arg(target)
@@ -831,7 +835,7 @@ fn desktop_rejects_build_clients_and_worker_requests() {
     assert!(enroll(&builder, &server, &sh));
     let runner = env!("CARGO_BIN_EXE_mbrc-runner");
     let (_listener, addr) = listen(
-        Command::new(runner)
+        Command::new(env!("CARGO_BIN_EXE_mbrc-desktop"))
             .args(["quic-desktop", "127.0.0.1:0"])
             .arg(&server)
             .arg(root.path()),
@@ -854,4 +858,18 @@ fn desktop_rejects_build_clients_and_worker_requests() {
     assert!(!root.path().join(".mbrc-desktop.lock").exists());
     assert!(!status(&client).status.success());
     assert!(root.path().join(".mbrc-desktop.lock").is_file());
+}
+
+#[test]
+fn dedicated_roles_reject_unrelated_commands() {
+    for exe in [
+        env!("CARGO_BIN_EXE_mbrc-broker"),
+        env!("CARGO_BIN_EXE_mbrc-builder"),
+        env!("CARGO_BIN_EXE_mbrc-desktop"),
+        env!("CARGO_BIN_EXE_mbrc-worker"),
+    ] {
+        let out = Command::new(exe).arg("doctor").output().unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("unsupported command"));
+    }
 }
