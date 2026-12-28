@@ -32,6 +32,26 @@ to verify an existing installation. See [prerequisites and pairing](docs/setup.m
 On 0.3.0 or later, run `mbrc-runner setup` to pair or reuse existing profiles,
 then `mbrc-runner doctor` to check the connections. See the [guided Linux setup](docs/setup.md#guided-linux-setup).
 
+## Set up the environment for agents
+
+The operator prepares the runner and pairs the required profiles before
+handing off a test. Use `@build` for trusted committed builds and a separate
+`@desktop` for portable player control. Check both with `mbrc-runner doctor`.
+Use a disposable local library for tests that change media or library state.
+
+Starting with v0.6.0 the Linux installer places the agent-neutral Markdown
+skill from the verified package at
+`~/.local/share/mbrc-runner/v<version>/skills/mbrc-runner/SKILL.md`.
+Use the numeric CLI version in the path. The installer's `--check` mode
+compares both the CLI and the matching skill. The skill needs no sibling
+checkout or agent-specific integration.
+
+For version switching, the operator can prepare each approved release
+before the session, for example with `mbrc-runner plugin fetch v1.5.0`.
+Agents use `plugin select` with the paired desktop. It accepts only a
+verified version already present in that user's local cache. The operator
+and agent must share the same cache location.
+
 ## Try it
 
 Install Git and Rust through rustup. Run from this repository with a local

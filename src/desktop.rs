@@ -69,8 +69,13 @@ fn perform(destination: &str, args: &[OsString]) -> Result<Reply> {
         [op, action] if op == "plugin" && action == "status" => (Request::PluginStatus {}, None),
         [op, action] if op == "plugin" && action == "archive" => (Request::Archive {}, None),
         [op, action] if op == "plugin" && action == "restore" => (Request::Restore {}, None),
-        [op, action, version] if op == "plugin" && action == "install" => {
-            let (signed, dir) = release::cached(version.to_str().ok_or("invalid version")?)?;
+        [op, action, version] if op == "plugin" && (action == "install" || action == "select") => {
+            let tag = version.to_str().ok_or("invalid version")?;
+            let (signed, dir) = if action == "select" {
+                release::prepared(tag)?
+            } else {
+                release::cached(tag)?
+            };
             let hashes = bundle::write_files(&dir, io::sink())?;
             (Request::Install { signed, hashes }, Some(dir))
         }

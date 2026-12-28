@@ -97,9 +97,9 @@ def package(platform, binary, dist, version):
         stage.mkdir()
         write_notices(stage, platform)
         shutil.copy2(binary, stage / executable)
-        for file in COMMON + (WINDOWS if windows else []):
+        for file in COMMON + (WINDOWS if windows else ["skills/mbrc-runner/SKILL.md"]):
             dest = stage / file
-            dest.parent.mkdir(exist_ok=True)
+            dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / file, dest)
         if windows:
             if version != tomllib.loads((ROOT / "tray/Cargo.toml").read_text())["package"]["version"]:

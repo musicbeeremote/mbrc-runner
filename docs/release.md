@@ -27,8 +27,10 @@ tag and commit. GitHub CLI must support `--deny-self-hosted-runners` and
 `--source-digest`. A key rotation requires updating the trusted checkout.
 Never use a script and key taken solely from an unverified download.
 
-Only the executable is installed, using a same-directory rename under
-`~/.local/bin`. A different previous binary is retained under
+The executable is installed using a same-directory rename under
+`~/.local/bin`. Starting with v0.6.0 the installer also verifies and installs
+the versioned Markdown skill described in the README. Earlier releases
+remain usable without the skill. A different previous binary is retained under
 `~/.local/state/mbrc-runner/`. An unchanged binary is left in place.
 To roll back to a trusted release, run the installer with the older tag.
 The installer does not change shell profiles or pairing material.
