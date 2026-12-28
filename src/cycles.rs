@@ -12,6 +12,12 @@ fn identity(sample: &Sample) -> Result<(u32, u64)> {
             started_ms,
             api_ms: Some(_),
             ..
+        }
+        | Sample::Running {
+            pid,
+            started_ms,
+            baseline: true,
+            ..
         } => Ok((*pid, *started_ms)),
         _ => Err("expected a running player with a healthy plugin API".into()),
     }
@@ -72,6 +78,7 @@ mod tests {
             cpu_ms: 5,
             connections: 1,
             api_ms: Some(1),
+            baseline: false,
         })
     }
     #[test]

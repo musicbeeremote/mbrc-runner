@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory)][string]$PortableRoot,
     [Parameter(Mandatory)][ValidateSet('metrics','status','start','stop','restart','deploy')][string]$Action,
     [string]$Bundle,
+    [ValidateSet('api','baseline','legacy')][string]$Mode = 'api',
     [string]$ReportSha256
 )
 $ErrorActionPreference = 'Stop'
@@ -26,8 +27,13 @@ function Get-Player {
 
 function Test-Api($Player) {
     if (!$Player -or $Player.HasExited) { return $false }
+    if ($Mode -eq 'baseline') {
+        return $Player.Responding -and $Player.MainWindowHandle -ne [IntPtr]::Zero -and
+            !(@(Get-NetTCPConnection -State Listen -LocalPort 3000 -ErrorAction SilentlyContinue | Where-Object OwningProcess -eq $Player.Id).Count)
+    }
     $listeners = & "$env:SystemRoot\System32\netstat.exe" -ano -p TCP
     if (!($listeners -match ("^\s*TCP\s+(127\.0\.0\.1|0\.0\.0\.0):3000\s+0\.0\.0\.0:0\s+\S+\s+" + $Player.Id + '\s*$'))) { return $false }
+    if ($Mode -eq 'legacy') { return $true }
     try {
         $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:3000/api/v6/capabilities')
         $request.Proxy = $null
@@ -80,7 +86,7 @@ function Start-Player {
         Start-Sleep -Milliseconds 500
         if (Test-Api (Get-Player)) { return }
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw 'MusicBee API unavailable'
+    throw "MusicBee readiness check failed for $Mode"
 }
 
 function Update-Player {
@@ -115,5 +121,8 @@ switch ($Action) {
 }
 $current = Get-Player
 if (!$current) { 'stopped' }
-elseif (Test-Api $current) { "ready pid=$($current.Id)" }
+elseif (Test-Api $current) {
+    $version = if ($Mode -eq 'baseline') { 'none' } else { (Get-Item -LiteralPath "$PortableRoot\Plugins\mb_remote.dll").VersionInfo.FileVersion }
+    "ready pid=$($current.Id) plugin=$version mode=$Mode"
+}
 else { "running pid=$($current.Id) API unavailable" }

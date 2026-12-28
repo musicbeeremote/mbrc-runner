@@ -9,6 +9,8 @@ description = "Sync and verify committed source on a Windows worker over QUIC"
 publish = false
 
 [dependencies]
+minisign-verify = "0.3.2"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 base64 = "0.22.1"
 command-group = "5.0.1"
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }

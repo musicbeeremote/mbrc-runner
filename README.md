@@ -13,6 +13,8 @@ For a VM with a media library, [separate the broker, builder and test desktop](d
 
 [Set up the desktop companion](docs/setup.md#guided-windows-setup) to control the portable test player and deploy reviewed builds.
 
+[Compare signed plugin releases, development builds and plugin-free baselines](docs/setup.md#compare-plugin-versions) using the [app test matrix](docs/setup.md#app-compatibility-matrix).
+
 On Windows the [optional tray companion](docs/setup.md#use-the-optional-windows-tray) can start at sign-in and manage the limited desktop session without a console.
 
 [Monitor MusicBee during a robustness run](docs/roadmap.md#monitor-musicbee) with runner 0.4.0 on both machines.

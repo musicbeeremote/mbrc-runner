@@ -488,12 +488,105 @@ mbrc-runner verify "$repo" "$destination" "$commit" > verification.json &&
 mbrc-runner desktop "$desktop" deploy verification.json "$bundle"
 ```
 
-The companion accepts only the five named actions. It checks all three
+The companion accepts only predefined actions. It checks all three
 digests before stopping MusicBee, installs the files, starts MusicBee and
 checks the local API. Save the printed backup path and digest. A failed
 startup triggers a restoration attempt. If MusicBee cannot exit gracefully,
 close it manually and use the [recovery instructions](isolation.md#update-an-existing-portable-test-plugin-unreleased).
 After a disconnect, inspect status and backups before retrying.
+
+### Compare plugin versions
+
+Use a portable **test** installation with a working development build,
+`Plugins` containing all three Remote binaries and local `AppData`.
+Back up the portable installation before the first run. Disconnect the NAS
+and use a disposable library for queue, rating, tag and deletion tests.
+Keep the MusicBee build, library snapshot, workload and app configuration
+constant across measurements. Use a matched runner client and desktop.
+
+```sh
+mbrc-runner plugin fetch v1.5.0
+mbrc-runner desktop @desktop plugin status
+mbrc-runner monitor @desktop 30 5 > development.jsonl
+mbrc-runner desktop @desktop plugin archive
+mbrc-runner monitor @desktop 30 5 > baseline.jsonl
+mbrc-runner desktop @desktop plugin install v1.5.0
+mbrc-runner monitor @desktop 30 5 > production.jsonl
+mbrc-runner desktop @desktop plugin restore
+mbrc-runner desktop @desktop plugin status
+```
+
+For an app test agent, check `desktop @desktop plugin status` before
+switching. Read the JSON fields `state` (original, baseline or a release tag),
+`running` and `ready`. Skip a switch if the requested state is already selected.
+Switches start the player. Use `mbrc-runner desktop @desktop stop` and
+`mbrc-runner desktop @desktop start` to take the same instance down and up
+without changing versions. Use `restart` to exercise reconnection. Serialize
+these operations for one VM. After a timeout, query status again before
+deciding whether to retry. Restore the original in test teardown.
+
+Run each line separately and check its result. Allow the same warm-up
+period after each startup. Run `mbrc-runner cycles @desktop 5` in each
+state for restart timings, which include shutdown and runner overhead.
+Compare private bytes, working set, handles, threads and CPU time deltas
+within one PID. A baseline has no plugin latency. The v1 handshake and
+v2 HTTP timings measure different operations.
+
+- **Archive** stops MusicBee gracefully, moves only the three Remote
+  binaries and `AppData/mb_remote` out of service, then starts MusicBee.
+  The baseline expects a responsive window without a player listener on
+  port 3000. MusicBee's database and other plugins stay in place.
+- **Install** also works directly from the original build. It preserves
+  that original across later switches. Each stable version gets its own
+  settings directory and may need first-run setup or client pairing.
+  Use the default port 3000. Version 1 uses the legacy TCP protocol
+  handshake. The original development build and v2 use HTTP capabilities.
+- **Restore** returns to the original binaries and settings, including
+  after several version switches. Compare the three SHA-256 values with
+  the first status result. Restore before deploying another reviewed build.
+  A status result names the selected state, version when available,
+  file hashes in bundle order and the observed player status.
+
+The optional fetch step primes the Linux cache without contacting the VM.
+On a miss the runner uses `curl` over HTTPS to fetch the official plugin
+release manifest, signature and ZIP. Only stable `vX.Y.Z` tags with the
+supported signed manifest and three required files work. The runner checks
+the Minisign signature against the plugin keys compiled into both peers,
+checks the ZIP length and SHA-512 digest, and extracts only the named files.
+It stores the verified binaries and signed metadata in
+`${XDG_CACHE_HOME:-$HOME/.cache}/mbrc-runner/releases/<tag>`, discarding the
+ZIP. Each reuse verifies the cached files without GitHub access. Installation
+still transfers the bundle over QUIC and verifies it again on Windows.
+A bad cache entry fails closed. Remove just that version directory to
+refetch it or reclaim space. This cache is independent of the build cache.
+
+The portable `.mbrc-plugin` directory holds the original, version settings
+and switch state. Treat it as private. On a startup failure the runner
+attempts to restore the previous state. If interrupted, inspect status
+before retrying. A remaining `pending` marker blocks new switches. Keep
+MusicBee closed, preserve the entire directory and recover the original
+files and matching settings from backup before clearing an interrupted
+state. Do not delete the archive as part of cache cleanup.
+
+### App compatibility matrix
+
+Repeat the matrix on Android and iOS. Record the app build, OS, MusicBee
+build, plugin status JSON and test library revision with each result.
+
+| Plugin state | Published app | Development app |
+| --- | --- | --- |
+| Signed v1.5.0 | Establish expected behavior | Verify legacy negotiation and fallback for missing features |
+| Development build | Check existing clients still connect and control playback | Check new capabilities and supported protocol versions |
+| Archived | Confirm offline state and bounded reconnect attempts | Confirm no stale success, crash or unbounded retry |
+| Restored while connected | Verify reconnect and state refresh | Verify renegotiation and removal of stale capabilities |
+
+For each connected combination, check allowed and rejected connections,
+browse and search, artwork, playback, position, queue edits and event
+delivery. Confirm unsupported actions are hidden or fail clearly. Switch
+from production to development and back with a client open, check for
+duplicate subscriptions and verify the queue matches MusicBee. Keep
+app assertions in the client repositories. Runner readiness alone does
+not prove app compatibility.
 
 ### Retire legacy access
 
