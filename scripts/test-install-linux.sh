@@ -12,8 +12,13 @@ cd "$work"
 printf 'release-1\n' > release/keys/active
 minisign -G -W -p release/keys/release-1.pub -s "$work/key" >/dev/null
 name=mbrc-runner-1.2.3-linux-x86_64
-mkdir "$name"
-printf '#!/bin/sh\necho mbrc-runner 1.2.3\n' > "$name/mbrc-runner"
+mkdir -p "$name/skills/mbrc-runner"
+printf 'sample skill\n' > "$name/skills/mbrc-runner/SKILL.md"
+skill="$HOME/.local/share/mbrc-runner/v1.2.3/skills/mbrc-runner/SKILL.md"
+cat > "$name/mbrc-runner" <<'BIN'
+#!/bin/sh
+echo mbrc-runner ${TEST_VERSION:-1.2.3}
+BIN
 tar -czf "$FIXTURE/$name.tar.gz" "$name"
 (
     cd "$FIXTURE"
@@ -45,9 +50,29 @@ if bash scripts/install-linux.sh --check; then exit 1; fi
 for failure in signature payload "$name.tar.gz" SHA256SUMS SHA256SUMS.minisig; do
     if FAILURE="$failure" bash scripts/install-linux.sh; then exit 1; fi
     grep -Fxq old "$target"
+    test ! -e "$skill"
 done
+if TEST_VERSION=0.0.0 bash scripts/install-linux.sh v1.2.3; then exit 1; fi
+test ! -e "$skill"
+grep -Fxq old "$target"
 bash scripts/install-linux.sh v1.2.3
 cmp "$name/mbrc-runner" "$target"
+cmp "$name/skills/mbrc-runner/SKILL.md" "$skill"
+test ! -x "$skill"
+chmod +x "$skill"
+if bash scripts/install-linux.sh --check; then exit 1; fi
+bash scripts/install-linux.sh
+test ! -x "$skill"
+mv "${skill%/*}" "$work/linked"
+ln -s "$work/linked" "${skill%/*}"
+if bash scripts/install-linux.sh; then exit 1; fi
+unlink "${skill%/*}"
+mv "$work/linked" "${skill%/*}"
+echo changed > "$skill"
+if bash scripts/install-linux.sh --check; then exit 1; fi
+grep -Fxq changed "$skill"
+bash scripts/install-linux.sh
+cmp "$name/skills/mbrc-runner/SKILL.md" "$skill"
 grep -Fxq old "$HOME"/.local/state/mbrc-runner/previous.*
 bash scripts/install-linux.sh --check
 bash scripts/install-linux.sh

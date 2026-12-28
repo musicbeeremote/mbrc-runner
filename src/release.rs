@@ -202,14 +202,33 @@ fn populate(
     Ok(signed)
 }
 
-pub fn cached(tag: &str) -> Result<(Signed, PathBuf)> {
-    version(tag)?;
+fn cache_root() -> Result<PathBuf> {
     let base = env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .ok_or("missing cache home")?;
-    let root = base.join("mbrc-runner/releases");
+    Ok(base.join("mbrc-runner/releases"))
+}
+
+pub fn prepared(tag: &str) -> Result<(Signed, PathBuf)> {
+    local_release(&cache_root()?, tag)
+}
+
+fn local_release(root: &Path, tag: &str) -> Result<(Signed, PathBuf)> {
+    version(tag)?;
+    let dir = root.join(tag);
+    if !stage::present(&dir)? {
+        return Err(format!("plugin {tag} is not prepared locally").into());
+    }
+    stage::check(root, true)?;
+    let signed = load(tag, &dir).map_err(|_| format!("local plugin {tag} failed verification"))?;
+    Ok((signed, dir))
+}
+
+pub fn cached(tag: &str) -> Result<(Signed, PathBuf)> {
+    version(tag)?;
+    let root = cache_root()?;
     fs::create_dir_all(&root)?;
     stage::check(&root, true)?;
     let dir = root.join(tag);
@@ -251,6 +270,20 @@ mod tests {
             assert!(version(tag).is_err());
         }
     }
+    #[test]
+    fn local_selection_rejects_missing_or_invalid_files_without_populating() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("releases");
+        assert!(local_release(&root, "v1.5.0").is_err());
+        assert!(!root.exists());
+        let dir = root.join("v1.5.0");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("manifest.json"), "invalid").unwrap();
+        assert!(local_release(&root, "v1.5.0").is_err());
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+        assert!(local_release(&root, "../other").is_err());
+    }
+
     #[test]
     fn unsigned_metadata_cannot_request_a_zip() {
         let dir = tempfile::tempdir().unwrap();
