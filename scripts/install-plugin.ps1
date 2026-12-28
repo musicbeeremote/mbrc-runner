@@ -66,6 +66,9 @@ if (!$PSCmdlet.ShouldProcess($plugins, $action)) { return }
 Assert-Stopped
 $lock = [IO.FileStream]::new("$root\.mbrc-install.lock",[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None,4096,[IO.FileOptions]::DeleteOnClose)
 try {
+    $switch = "$root\.mbrc-plugin"
+    if (Test-Path -LiteralPath "$switch\pending") { throw 'Plugin switch in progress' }
+    if ((Test-Path -LiteralPath "$switch\state.json") -and (Get-Content -Raw -LiteralPath "$switch\state.json" | ConvertFrom-Json).original) { throw 'Restore the archived plugin first' }
     $backup = Join-Path $root ('MBRC-Backup-' + [guid]::NewGuid().ToString('N'))
     $stage = Join-Path $backup 'staging'
     [IO.Directory]::CreateDirectory($stage) | Out-Null

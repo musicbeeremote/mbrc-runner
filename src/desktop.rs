@@ -1,5 +1,5 @@
 use crate::{
-    bundle, lifecycle, quic,
+    bundle, lifecycle, plugin, quic, release,
     stage::{self, Result},
     transport::{self, receive, send},
     verify::Job,
@@ -23,7 +23,16 @@ enum Request {
     Start {},
     Stop {},
     Restart {},
-    Deploy { job: Job },
+    Deploy {
+        job: Job,
+    },
+    PluginStatus {},
+    Archive {},
+    Restore {},
+    Install {
+        signed: release::Signed,
+        hashes: bundle::Hashes,
+    },
 }
 
 impl Request {
@@ -35,6 +44,9 @@ impl Request {
             Self::Stop {} => "stop",
             Self::Restart {} => "restart",
             Self::Deploy { .. } => "deploy",
+            Self::PluginStatus {} | Self::Archive {} | Self::Restore {} | Self::Install { .. } => {
+                "status"
+            }
         }
     }
 }
@@ -54,6 +66,14 @@ fn perform(destination: &str, args: &[OsString]) -> Result<Reply> {
         [op] if op == "start" => (Request::Start {}, None),
         [op] if op == "stop" => (Request::Stop {}, None),
         [op] if op == "restart" => (Request::Restart {}, None),
+        [op, action] if op == "plugin" && action == "status" => (Request::PluginStatus {}, None),
+        [op, action] if op == "plugin" && action == "archive" => (Request::Archive {}, None),
+        [op, action] if op == "plugin" && action == "restore" => (Request::Restore {}, None),
+        [op, action, version] if op == "plugin" && action == "install" => {
+            let (signed, dir) = release::cached(version.to_str().ok_or("invalid version")?)?;
+            let hashes = bundle::write_files(&dir, io::sink())?;
+            (Request::Install { signed, hashes }, Some(dir))
+        }
         [op, report, path] if op == "deploy" => {
             let job = transport::verified(Path::new(report))?;
             let dir = Path::new(path);
@@ -61,7 +81,7 @@ fn perform(destination: &str, args: &[OsString]) -> Result<Reply> {
             if job.plugin_sha256.as_ref() != Some(&bundle::write_files(dir, io::sink())?) {
                 return Err("unverified desktop bundle".into());
             }
-            (Request::Deploy { job }, Some(dir))
+            (Request::Deploy { job }, Some(dir.to_owned()))
         }
         _ => return Err("invalid desktop action".into()),
     };
@@ -71,7 +91,7 @@ fn perform(destination: &str, args: &[OsString]) -> Result<Reply> {
         |mut input, mut output| {
             send(&mut output, &request)?;
             if let Some(dir) = bundle {
-                bundle::write_files(dir, &mut output)?;
+                bundle::write_files(&dir, &mut output)?;
             }
             drop(output);
             receive(&mut input)
@@ -98,7 +118,15 @@ pub fn status(destination: &str) -> Result<Reply> {
 }
 
 pub fn client(destination: &str, args: &[OsString]) -> Result<()> {
-    println!("{}", serde_json::to_string(&perform(destination, args)?)?);
+    let reply = perform(destination, args)?;
+    if args.first().is_some_and(|op| op == "plugin") {
+        println!(
+            "{}",
+            serde_json::from_str::<serde_json::Value>(&reply.message)?
+        );
+    } else {
+        println!("{}", serde_json::to_string(&reply)?);
+    }
     Ok(())
 }
 
@@ -115,6 +143,7 @@ pub fn worker(root: &Path) -> Result<()> {
 
 fn execute(root: &Path, mut input: impl Read) -> Result<String> {
     let request: Request = receive(&mut input)?;
+    stage::check_ancestors(root)?;
     stage::check(root, true)?;
     stage::check(&root.join("MusicBee.exe"), false)?;
     let staging = tempfile::tempdir()?;
@@ -131,6 +160,10 @@ fn execute(root: &Path, mut input: impl Read) -> Result<String> {
     } else {
         None
     };
+    if let Request::Install { signed, hashes } = &request {
+        bundle::import(&mut input, hashes, staging.path())?;
+        signed.check(staging.path())?;
+    }
     if input.read(&mut [0])? != 0 {
         return Err("unexpected desktop payload".into());
     }
@@ -140,6 +173,59 @@ fn execute(root: &Path, mut input: impl Read) -> Result<String> {
         .write(true)
         .open(root.join(".mbrc-desktop.lock"))?;
     lock.try_lock().map_err(|_| "desktop busy")?;
+    if matches!(request, Request::Stop {}) {
+        return run_player(root, "stop", "api", staging.path(), None);
+    }
+    let state = plugin::State::load(root)?;
+    let player =
+        |action: &str, mode: &str| run_player(root, action, mode, staging.path(), pin.as_deref());
+    match &request {
+        Request::PluginStatus {} => {
+            let mut status = player("status", state.mode())?;
+            if state.mode() == "legacy"
+                && status.starts_with("ready pid=")
+                && !legacy_ready(&player("metrics", state.mode())?)?
+            {
+                status = status.replacen("ready ", "unresponsive ", 1);
+            }
+            state.status(root, status)
+        }
+        Request::Archive {} => plugin::switch(root, &state, plugin::Change::Archive, player),
+        Request::Restore {} => plugin::switch(root, &state, plugin::Change::Restore, player),
+        Request::Install { signed, hashes } => plugin::switch(
+            root,
+            &state,
+            plugin::Change::Install(&signed.tag, staging.path(), hashes),
+            player,
+        ),
+        Request::Deploy { .. } if state.managed() => {
+            Err("restore the archived plugin before deploying a development build".into())
+        }
+        Request::Start {} | Request::Restart {} if state.managed() => {
+            state.validate(root)?;
+            player(request.name(), state.mode())
+        }
+        _ => player(request.name(), state.mode()),
+    }
+}
+
+fn legacy_ready(reply: &str) -> Result<bool> {
+    Ok(matches!(
+        serde_json::from_str::<crate::monitor::Sample>(reply)?,
+        crate::monitor::Sample::Running {
+            api_ms: Some(_),
+            ..
+        }
+    ))
+}
+
+fn run_player(
+    root: &Path,
+    action: &str,
+    mode: &str,
+    staging: &Path,
+    pin: Option<&str>,
+) -> Result<String> {
     let exe = env::current_exe()?;
     let script = exe
         .parent()
@@ -161,11 +247,13 @@ fn execute(root: &Path, mut input: impl Read) -> Result<String> {
         .arg("-PortableRoot")
         .arg(root)
         .arg("-Action")
-        .arg(request.name());
+        .arg(action)
+        .arg("-Mode")
+        .arg(mode);
     if let Some(pin) = pin {
         command
             .arg("-Bundle")
-            .arg(staging.path())
+            .arg(staging)
             .arg("-ReportSha256")
             .arg(pin);
     }
@@ -179,8 +267,19 @@ fn execute(root: &Path, mut input: impl Read) -> Result<String> {
     if !output.status.success() {
         return Err(format!("{}{}", stdout, String::from_utf8_lossy(&output.stderr)).into());
     }
-    if matches!(request, Request::Metrics {}) {
-        return crate::monitor::probe(stdout.trim());
+    if action == "metrics" {
+        return crate::monitor::probe(stdout.trim(), mode);
+    }
+    if matches!(action, "start" | "restart") {
+        if !stdout.trim().starts_with("ready pid=") {
+            return Err("MusicBee stopped during startup".into());
+        }
+        if mode == "legacy" {
+            let reply = run_player(root, "metrics", mode, staging, None)?;
+            if !legacy_ready(&reply)? {
+                return Err("legacy handshake failed".into());
+            }
+        }
     }
     Ok(stdout.trim().into())
 }
@@ -195,6 +294,9 @@ mod tests {
             r#"{"action":"start","path":"other"}"#,
             r#"{"version":4,"check":true}"#,
             r#"{"action":"deploy"}"#,
+            r#"{"action":"restore","path":"other"}"#,
+            r#"{"action":"archive","files":[]}"#,
+            r#"{"action":"install","url":"https://example.org"}"#,
         ] {
             assert!(serde_json::from_str::<Request>(value).is_err());
         }

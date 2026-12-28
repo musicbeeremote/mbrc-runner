@@ -25,6 +25,13 @@ try {
     $options = @{PortableRoot=$root;Bundle="$root\bundle";Report=$report;ReportSha256=('0'*64)}
     Assert-Rejected
     $options.ReportSha256 = (Get-FileHash $report).Hash
+    $state = [IO.Directory]::CreateDirectory("$root\.mbrc-plugin")
+    [IO.File]::WriteAllText("$state\pending","test")
+    Assert-Rejected
+    [IO.File]::Delete("$state\pending")
+    [IO.File]::WriteAllText("$state\state.json",'{"original":["a","b","c"]}')
+    Assert-Rejected
+    [IO.File]::Delete("$state\state.json")
     & $Installer @options -WhatIf
     Assert-Version old
     [IO.File]::WriteAllText("$root\bundle\mb_remote.dll",'changed')

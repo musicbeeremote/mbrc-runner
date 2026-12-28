@@ -22,6 +22,8 @@ pub enum Sample {
         cpu_ms: u64,
         connections: u32,
         api_ms: Option<u64>,
+        #[serde(default)]
+        baseline: bool,
     },
 }
 
@@ -55,6 +57,7 @@ impl Summary {
                 handles,
                 threads,
                 api_ms,
+                baseline,
                 ..
             }) => {
                 let id = (*pid, *started_ms);
@@ -68,7 +71,7 @@ impl Summary {
                 self.peak_threads = self.peak_threads.max(Some(*threads));
                 if let Some(ms) = api_ms {
                     self.latencies.push(*ms)
-                } else {
+                } else if !baseline {
                     self.api_failures += 1
                 }
             }
@@ -156,11 +159,38 @@ async fn response(stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Un
     }
 }
 
-pub fn probe(raw: &str) -> Result<String> {
+async fn legacy_response(
+    stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+) -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    let mut stream = stream;
+    stream.write_all(b"{\"context\":\"protocol\",\"data\":{\"protocol_version\":4,\"no_broadcast\":true,\"client_id\":\"mbrc-runner\"}}\r\n").await?;
+    let mut line = String::new();
+    BufReader::new(stream.take(8192))
+        .read_line(&mut line)
+        .await?;
+    let message: serde_json::Value = serde_json::from_str(&line)?;
+    if !line.ends_with('\n')
+        || message["context"] != "protocol"
+        || message["data"].as_u64().unwrap_or(0) < 4
+    {
+        return Err("unexpected protocol reply".into());
+    }
+    Ok(())
+}
+
+pub fn probe(raw: &str, mode: &str) -> Result<String> {
     let mut data: serde_json::Value = serde_json::from_str(raw)?;
     let owned = data.as_object_mut().and_then(|o| o.remove("api_owned"));
     let mut sample: Sample = serde_json::from_value(data)?;
-    if let Sample::Running { api_ms, .. } = &mut sample {
+    if let Sample::Running {
+        api_ms, baseline, ..
+    } = &mut sample
+    {
+        *baseline = mode == "baseline";
+        if *baseline && owned != Some(json!(false)) {
+            return Err("unexpected baseline listener".into());
+        }
         *api_ms = None;
         if owned == Some(json!(true)) {
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -172,7 +202,11 @@ pub fn probe(raw: &str) -> Result<String> {
                     let stream =
                         tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, 3000))
                             .await?;
-                    response(stream).await
+                    if mode == "legacy" {
+                        legacy_response(stream).await
+                    } else {
+                        response(stream).await
+                    }
                 })
                 .await
             });
@@ -208,10 +242,37 @@ mod tests {
                 .is_err()
         );
     }
+    #[tokio::test]
+    async fn legacy_handshake_checks_protocol() {
+        use tokio::io::AsyncWriteExt;
+        for (line, success) in [
+            (r#"{"context":"protocol","data":4}"#, true),
+            (r#"{"context":"protocol","data":2}"#, false),
+            (r#"{"context":"other","data":4}"#, false),
+        ] {
+            let (stream, mut peer) = tokio::io::duplex(512);
+            peer.write_all(format!("{line}\r\n").as_bytes())
+                .await
+                .unwrap();
+            assert_eq!(legacy_response(stream).await.is_ok(), success);
+        }
+    }
+
+    #[test]
+    fn baseline_needs_no_api_but_rejects_an_active_listener() {
+        let raw = r#"{"state":"running","pid":34,"started_ms":1,"private_bytes":1,"working_set_bytes":1,"handles":1,"threads":1,"cpu_ms":1,"connections":0,"api_owned":false}"#;
+        let mut summary = Summary::default();
+        summary.record(Some(
+            &serde_json::from_str(&probe(raw, "baseline").unwrap()).unwrap(),
+        ));
+        assert!(summary.healthy());
+        assert!(probe(&raw.replace("false", "true"), "baseline").is_err());
+    }
+
     #[test]
     fn stopped_requires_no_probe() {
         assert_eq!(
-            probe(r#"{"state":"stopped"}"#).unwrap(),
+            probe(r#"{"state":"stopped"}"#, "api").unwrap(),
             r#"{"state":"stopped"}"#
         );
     }
@@ -242,6 +303,7 @@ mod tests {
             cpu_ms: 22,
             connections: 2,
             api_ms,
+            baseline: false,
         };
         for ms in 1..=20 {
             s.record(Some(&running(1, Some(ms))))
