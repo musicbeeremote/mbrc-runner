@@ -185,11 +185,15 @@ working backup until startup and the plugin API have been checked.
 ## Tray trust boundary
 
 The login launcher uses a local Windows account and passes only validated
-settings to a second instance of the installed tray executable. Its Windows
+settings to the installed tray agent. Its Windows
 password stays out of command lines and settings files. The launcher can
 store a generic credential for the interactive user, with local-machine
 persistence. The limited account owns the QUIC identity and the music
-library mapping. No deployment key is copied into the launcher profile.
+library mapping. If you opt into remembering a NAS login, the agent stores
+it as a separate generic credential for this account and UNC path. Code
+running under the same account can read it even while disconnected.
+Use a dedicated NAS account with server-enforced read-only access.
+No deployment key is copied into the launcher profile.
 
 Keep the installation administrator-owned. Account separation here protects
 the build store and avoids running the player as the regular user. Sharing a

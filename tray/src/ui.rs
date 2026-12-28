@@ -176,6 +176,7 @@ impl Tray {
                     "Connect read-only library…"
                 },
             ),
+            (12, "Forget saved NAS login…"),
             (0, ""),
             (6, "Start listener"),
             (7, "Pair Linux client…"),

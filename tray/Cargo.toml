@@ -16,6 +16,7 @@ base64 = "0.22.1"
 zeroize = "1"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_NetworkManagement_WNet",
     "Win32_Security_Credentials",
