@@ -322,6 +322,14 @@ impl Companion {
                 native::library(&self.settings, self.mapped)?;
                 self.mapped = !self.mapped;
             }
+            12 => {
+                if native::confirm(
+                    "Forget the saved NAS login for this share? An active mapping stays connected until you disconnect it.",
+                ) {
+                    native::forget_library(&self.settings)?;
+                    native::alert("Saved NAS login removed.");
+                }
+            }
             6 => self.listen()?,
             7 => {
                 if script("Pair")? {

@@ -404,9 +404,20 @@ the optional UNC path and drive letter configured in settings. Starting with
 0.5.0, `\\server\share\folder` maps the selected subfolder as the drive root.
 Use `\\server\share` to keep the original paths in an existing database.
 The network provider must accept the requested mapping.
-Enter a NAS account restricted to read-only by the file server. Windows
-prompts independently for this temporary mapping. The launcher never
-stores the NAS password. The tray makes no automatic network mapping.
+Enter a NAS account restricted to read-only by the file server. The
+**Save the Windows login** option only covers the local test account.
+To reuse the NAS login, check the save box in the separate NAS prompt.
+After a successful mapping the tray stores that login in Windows Credential
+Manager under the limited account for the configured UNC path. Processes
+running as that account, including plugins, can access saved credentials.
+Leave the box unchecked for prompt-only use.
+
+After restarting, choose **Connect read-only library** again. The mapping
+is temporary and the tray never reconnects automatically. A rejected
+password triggers a fresh prompt. A network outage keeps the saved login.
+To remove it, choose **Forget saved NAS login** before changing the share,
+switching test accounts or uninstalling. Disconnect separately to end an
+active mapping. Removing launcher settings only clears the launcher login.
 Disconnect the library before destructive tests and use a disposable
 local library containing only synthetic tracks.
 
