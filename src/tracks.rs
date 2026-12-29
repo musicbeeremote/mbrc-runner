@@ -5,9 +5,19 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Format {
+    #[default]
+    Wav,
+    Mp3,
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Options {
+    #[serde(default)]
+    pub format: Format,
     pub count: u32,
     pub genre: Option<String>,
     pub import: bool,
@@ -28,18 +38,32 @@ impl Options {
         };
         let mut opts = Self {
             count,
+            format: Format::Wav,
             genre: None,
             import: false,
         };
+        let mut format = None;
         while let Some(flag) = args.next() {
             match flag {
+                "--format" if format.is_none() => {
+                    format = Some(match args.next() {
+                        Some("mp3") => Format::Mp3,
+                        Some("wav") => Format::Wav,
+                        _ => return Err("expected --format wav|mp3".into()),
+                    });
+                }
                 "--genre" if opts.genre.is_none() => {
                     opts.genre = Some(args.next().ok_or("missing genre")?.to_owned())
                 }
                 "--import" if !opts.import => opts.import = true,
-                _ => return Err("expected [count] [--genre NAME] [--import]".into()),
+                _ => {
+                    return Err(
+                        "expected [count] [--format wav|mp3] [--genre NAME] [--import]".into(),
+                    );
+                }
             }
         }
+        opts.format = format.unwrap_or_default();
         opts.validate()?;
         Ok(opts)
     }
@@ -71,7 +95,7 @@ fn chunk(id: &[u8; 4], data: &[u8]) -> Vec<u8> {
     bytes
 }
 
-fn tags(album: &str, index: u32, genre: Option<&str>) -> Vec<u8> {
+fn tags(format: Format, album: &str, index: u32, genre: Option<&str>) -> Vec<u8> {
     let mut info = b"INFO".to_vec();
     let mut frames = Vec::new();
     let title = format!("MBRC Synthetic {index:02}");
@@ -84,7 +108,7 @@ fn tags(album: &str, index: u32, genre: Option<&str>) -> Vec<u8> {
         if text.is_empty() {
             continue;
         }
-        if text.is_ascii() {
+        if format == Format::Wav && text.is_ascii() {
             info.extend(chunk(field, format!("{text}\0").as_bytes()));
         }
         let mut value = vec![1, 255, 254];
@@ -99,9 +123,27 @@ fn tags(album: &str, index: u32, genre: Option<&str>) -> Vec<u8> {
         id3.push(((frames.len() >> shift) & 127) as u8);
     }
     id3.extend(frames);
+    if format == Format::Mp3 {
+        return id3;
+    }
     let mut out = chunk(b"LIST", &info);
     out.extend(chunk(b"id3 ", &id3));
     out
+}
+
+fn mp3_silence(path: &Path, seconds: u32, metadata: &[u8]) -> Result<()> {
+    const MONO_MPEG1_LAYER3_32K_48KHZ: [u8; 4] = [0xff, 0xfb, 0x14, 0xc0];
+    const SAMPLES_PER_FRAME: u32 = 1152;
+    const FRAME_BYTES: usize = 96;
+    let mut frame = [0; FRAME_BYTES];
+    frame[..4].copy_from_slice(&MONO_MPEG1_LAYER3_32K_48KHZ);
+    let mut file = std::io::BufWriter::new(File::create_new(path)?);
+    file.write_all(metadata)?;
+    for _ in 0..(seconds * 48000).div_ceil(SAMPLES_PER_FRAME) {
+        file.write_all(&frame)?;
+    }
+    file.flush()?;
+    Ok(())
 }
 
 fn silence(path: &Path, seconds: u32, metadata: &[u8]) -> Result<()> {
@@ -180,18 +222,18 @@ pub fn create(root: &Path, opts: &Options, remote: bool) -> Result<PathBuf> {
         .ok_or("invalid batch name")?;
     for i in 1..=opts.count {
         let seconds = i + 5;
-        let metadata = if opts.genre.is_some() || opts.import {
-            tags(album, i, opts.genre.as_deref())
+        let stem = batch
+            .path()
+            .join(format!("MBRC Synthetic {i:02} - Silence {seconds}s"));
+        let metadata = if opts.format == Format::Mp3 || opts.genre.is_some() || opts.import {
+            tags(opts.format, album, i, opts.genre.as_deref())
         } else {
             Vec::new()
         };
-        silence(
-            &batch
-                .path()
-                .join(format!("MBRC Synthetic {i:02} - Silence {seconds}s.wav")),
-            seconds,
-            &metadata,
-        )?;
+        match opts.format {
+            Format::Wav => silence(&stem.with_extension("wav"), seconds, &metadata)?,
+            Format::Mp3 => mp3_silence(&stem.with_extension("mp3"), seconds, &metadata)?,
+        }
     }
     if opts.import {
         let dest = watched.join(album);
@@ -236,6 +278,7 @@ fn generate(root: &Path, count: u32) -> Result<PathBuf> {
         root,
         &Options {
             count,
+            format: Format::Wav,
             genre: None,
             import: false,
         },
@@ -297,6 +340,59 @@ mod tests {
         }
         assert!(create(root, &Options::parse(&[]).unwrap(), true).is_err());
     }
+    #[test]
+    fn mp3_import_has_id3_and_complete_silent_frames() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        File::create(root.join("MusicBee.exe")).unwrap();
+        fs::create_dir_all(root.join("TestData/AutoImport")).unwrap();
+        let opts = Options::parse(&[
+            "2".into(),
+            "--format".into(),
+            "mp3".into(),
+            "--import".into(),
+            "--genre".into(),
+            "Été".into(),
+        ])
+        .unwrap();
+        let batch = create(root, &opts, true).unwrap();
+        for (index, frames) in [(1, 250), (2, 292)] {
+            let path = batch.join(format!(
+                "MBRC Synthetic {index:02} - Silence {}s.mp3",
+                index + 5
+            ));
+            let bytes = fs::read(&path).unwrap();
+            assert!(bytes.starts_with(b"ID3\x03"));
+            let offset = 10
+                + bytes[6..10]
+                    .iter()
+                    .fold(0usize, |size, &byte| (size << 7) + usize::from(byte));
+            assert!(bytes[..offset].windows(4).any(|s| s == b"TCON"));
+            assert!(
+                bytes[..offset]
+                    .windows(6)
+                    .any(|s| s == [201, 0, 116, 0, 233, 0])
+            );
+            assert_eq!(bytes.len() - offset, frames * 96);
+            for frame in bytes[offset..].as_chunks::<96>().0 {
+                assert_eq!(&frame[..4], &[255, 251, 20, 192]);
+                assert!(frame[4..].iter().all(|&b| b == 0));
+            }
+            assert!(mp3_silence(&path, 6, &[]).is_err());
+        }
+    }
+
+    #[test]
+    fn format_is_closed_and_defaults_to_wav() {
+        assert_eq!(Options::parse(&[]).unwrap().format, Format::Wav);
+        for flags in ["--format", "--format ../mp3", "--format wav --format mp3"] {
+            assert!(
+                Options::parse(&flags.split_whitespace().map(Into::into).collect::<Vec<_>>())
+                    .is_err()
+            );
+        }
+    }
+
     #[test]
     fn creates_independent_silent_pcm_batches() {
         let tmp = tempfile::tempdir().unwrap();

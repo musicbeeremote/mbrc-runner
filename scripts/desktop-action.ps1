@@ -118,7 +118,7 @@ if ($Action -in 'checktracks','waittracks') {
     if ($Action -eq 'waittracks') {
         $album = Split-Path -Leaf $Bundle
         if ($album -cnotmatch '^MBRC-Synthetic-[a-zA-Z0-9]{16}$') { throw 'Invalid batch' }
-        $count = @(Get-ChildItem -LiteralPath $Bundle -File -Filter '*.wav').Count
+        $count = @(Get-ChildItem -LiteralPath $Bundle -File | Where-Object { $_.Extension -in '.wav','.mp3' }).Count
         if ($count -lt 1 -or $count -gt 50) { throw 'Invalid batch size' }
     }
     $body = [Text.Encoding]::UTF8.GetBytes((@{album=$album;limit=50} | ConvertTo-Json -Compress))

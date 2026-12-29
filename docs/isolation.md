@@ -140,13 +140,13 @@ From the paired client with v0.7.0 on both machines, choose one command.
 
 ```sh
 mbrc-runner test-tracks @desktop 3 --genre "Synth Pop"
-mbrc-runner desktop @desktop test-tracks 3 --genre "Synth Pop" --import
+mbrc-runner desktop @desktop test-tracks 3 --format mp3 --genre "Synth Pop" --import
 ```
 
 The first command only generates files. The second publishes the finished
 batch to the monitored directory and waits about 45 seconds for the
 loopback library API to confirm the unique album, every title and the
-requested genre. It returns JSON with `batch`, `count`, `genre` and
+requested genre. It returns JSON with `batch`, `format`, `count`, `genre` and
 `imported`. If confirmation fails, inspect the named batch and library
 before retrying. MusicBee may still finish importing. Each retry creates
 another batch. Remote creation stops at 16 retained batches across both
@@ -160,7 +160,9 @@ folder containing MusicBee.exe and run as the test desktop account.
 ```
 
 Import the printed batch manually if needed. The count defaults to six
-silent WAV files and accepts 1–50. The optional genre is a single value
+silent WAV files and accepts 1–50. Both local and paired commands accept
+`--format wav` (default) or `--format mp3`. MP3 uses 32 kbps mono silence
+at 48 kHz with ID3v2.3 tags and rounds up to whole 24 ms frames. The optional genre is a single value
 up to 128 UTF-8 bytes. Keep destructive operations limited to these files.
 
 ## Update an existing portable test plugin (unreleased)

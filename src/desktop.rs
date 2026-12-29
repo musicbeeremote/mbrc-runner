@@ -211,7 +211,7 @@ fn execute(root: &Path, mut input: impl Read) -> Result<String> {
                 return Err(format!("batch {album} created, import or genre not confirmed. Check the monitored folder before retrying").into());
             }
         }
-        return Ok(serde_json::json!({"batch":album,"count":options.count,"genre":options.genre,"imported":options.import}).to_string());
+        return Ok(serde_json::json!({"batch":album,"format":options.format,"count":options.count,"genre":options.genre,"imported":options.import}).to_string());
     }
     if matches!(request, Request::Stop {}) {
         return run_player(root, "stop", "api", staging.path(), None);
