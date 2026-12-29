@@ -25,6 +25,16 @@ Keep work within the requested task.
   permits changes to the local player database. If isolation is uncertain,
   limit the test to observation.
 
+## Disposable tracks
+
+Only when authorized and isolation is confirmed, use
+`mbrc-runner test-tracks @desktop 3 --genre "Synth Pop"` to create a fresh
+batch. Add `--import` only with a prepared monitored folder and a running
+v6 test player. Require success and `imported: true` before using the
+returned batch as an album filter. If confirmation fails, report the batch
+and stop. A delayed import may still complete. Never retry automatically
+or change the library configuration.
+
 ## Verify a plugin commit
 
 From the plugin repository, confirm the requested revision. Inspect the worktree

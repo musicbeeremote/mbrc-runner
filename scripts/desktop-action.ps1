@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$PortableRoot,
-    [Parameter(Mandatory)][ValidateSet('metrics','status','start','stop','restart','deploy')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('checktracks','waittracks','metrics','status','start','stop','restart','deploy')][string]$Action,
     [string]$Bundle,
     [ValidateSet('api','baseline','legacy')][string]$Mode = 'api',
     [string]$ReportSha256
@@ -109,6 +109,44 @@ function Update-Player {
         }
         throw $failure
     }
+}
+
+if ($Action -in 'checktracks','waittracks') {
+    if ($Mode -ne 'api' -or !(Test-Api (Get-Player))) { throw 'Start the v6 test player first' }
+    if (@([IO.DriveInfo]::GetDrives() | Where-Object DriveType -eq 'Network').Count) { throw 'Disconnect mapped network drives before importing' }
+    $album = 'MBRC-Synthetic-Preflight'
+    if ($Action -eq 'waittracks') {
+        $album = Split-Path -Leaf $Bundle
+        if ($album -cnotmatch '^MBRC-Synthetic-[a-zA-Z0-9]{16}$') { throw 'Invalid batch' }
+        $count = @(Get-ChildItem -LiteralPath $Bundle -File -Filter '*.wav').Count
+        if ($count -lt 1 -or $count -gt 50) { throw 'Invalid batch size' }
+    }
+    $body = [Text.Encoding]::UTF8.GetBytes((@{album=$album;limit=50} | ConvertTo-Json -Compress))
+    $deadline = [DateTime]::UtcNow.AddSeconds(45)
+    do {
+        $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:3000/api/v6/library_tracks')
+        $request.Proxy = $null
+        $request.AllowAutoRedirect = $false
+        $request.Timeout = 3000
+        $request.ReadWriteTimeout = 3000
+        $request.Method = 'POST'
+        $request.ContentType = 'application/json'
+        $stream = $request.GetRequestStream()
+        try { $stream.Write($body,0,$body.Length) } finally { $stream.Dispose() }
+        $response = $request.GetResponse()
+        try {
+            $reader = [IO.StreamReader]::new($response.GetResponseStream())
+            try { $page = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+        } finally { $response.Dispose() }
+        if ($null -eq $page.items) { throw 'Invalid library reply' }
+        if ($Action -eq 'checktracks') { 'ready'; return }
+        if ($page.total -eq $count -and $page.items.Count -eq $count) {
+            ConvertTo-Json -InputObject @($page.items | Select-Object album,title,genre) -Compress -Depth 4
+            return
+        }
+        Start-Sleep -Seconds 2
+    } while ([DateTime]::UtcNow -lt $deadline -and (Test-Api (Get-Player)))
+    throw 'Timed out waiting for the monitored folder'
 }
 
 if ($Action -eq 'metrics') { Get-Metrics; return }

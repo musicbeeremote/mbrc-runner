@@ -20,7 +20,7 @@ use std::io;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-const USAGE: &str = "mbrc-runner setup\nmbrc-runner update [--check|--rollback]\nmbrc-runner doctor\nmbrc-runner pair <identity> client|server\nmbrc-runner clean <destination> [--dry-run]\nmbrc-runner cache <destination> [--clean]\nmbrc-runner check <destination>\nmbrc-runner plan <repository> [target] [--from <base>]\nmbrc-runner stage <repository> <store> [target] [--from <base>]\nmbrc-runner sync <repository> <destination> [target]\nmbrc-runner verify <repository> <destination> [target]\nmbrc-runner fetch <report.json> <destination> <output-parent>\nmbrc-runner cancel <destination> <job-id>\nmbrc-runner worker <root> [--profile <absolute-path>]\nmbrc-runner quic-init <identity> server|client\nmbrc-runner quic-enroll <identity> <peer-certificate> <sha256>\nmbrc-runner quic-revoke <identity>\nmbrc-runner quic-broker <ip:port> <server-identity> <loopback:port> <client-identity>\nmbrc-runner quic-listen <ip:port> <identity> <root> [--profile <absolute-path>]\nmbrc-runner test-tracks <portable-root> [count]\nmbrc-runner cycles <destination> <count>\nmbrc-runner monitor <destination> [samples] [interval-seconds]\nmbrc-runner desktop <destination> status|start|stop|restart\nmbrc-runner plugin fetch <vX.Y.Z>\nmbrc-runner desktop <destination> plugin archive|restore|status\nmbrc-runner desktop <destination> plugin install <vX.Y.Z>\nmbrc-runner desktop <destination> plugin select <vX.Y.Z>\nmbrc-runner desktop <destination> deploy <report.json> <bundle>\nmbrc-runner quic-desktop <ip:port> <identity> <portable-root>\ndestination = quic://ip:port, @build or @desktop";
+const USAGE: &str = "mbrc-runner setup\nmbrc-runner update [--check|--rollback]\nmbrc-runner doctor\nmbrc-runner pair <identity> client|server\nmbrc-runner clean <destination> [--dry-run]\nmbrc-runner cache <destination> [--clean]\nmbrc-runner check <destination>\nmbrc-runner plan <repository> [target] [--from <base>]\nmbrc-runner stage <repository> <store> [target] [--from <base>]\nmbrc-runner sync <repository> <destination> [target]\nmbrc-runner verify <repository> <destination> [target]\nmbrc-runner fetch <report.json> <destination> <output-parent>\nmbrc-runner cancel <destination> <job-id>\nmbrc-runner worker <root> [--profile <absolute-path>]\nmbrc-runner quic-init <identity> server|client\nmbrc-runner quic-enroll <identity> <peer-certificate> <sha256>\nmbrc-runner quic-revoke <identity>\nmbrc-runner quic-broker <ip:port> <server-identity> <loopback:port> <client-identity>\nmbrc-runner quic-listen <ip:port> <identity> <root> [--profile <absolute-path>]\nmbrc-runner test-tracks <portable-root|@desktop> [count] [--genre NAME] [--import]\nmbrc-runner desktop <destination> test-tracks [count] [--genre NAME] [--import]\nmbrc-runner cycles <destination> <count>\nmbrc-runner monitor <destination> [samples] [interval-seconds]\nmbrc-runner desktop <destination> status|start|stop|restart\nmbrc-runner plugin fetch <vX.Y.Z>\nmbrc-runner desktop <destination> plugin archive|restore|status\nmbrc-runner desktop <destination> plugin install <vX.Y.Z>\nmbrc-runner desktop <destination> plugin select <vX.Y.Z>\nmbrc-runner desktop <destination> deploy <report.json> <bundle>\nmbrc-runner quic-desktop <ip:port> <identity> <portable-root>\ndestination = quic://ip:port, @build or @desktop";
 
 #[derive(Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -162,14 +162,19 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
         .map_err(|e| e.to_string());
     }
     if cmd == "test-tracks" {
-        let count = match rest {
-            [] => 6,
-            [value] => value.to_str().and_then(|s| s.parse().ok()).ok_or(USAGE)?,
-            _ => return Err(USAGE.into()),
-        };
+        if repo == "@desktop" || repo.to_str().is_some_and(|s| s.starts_with("quic://")) {
+            let mut action = vec!["test-tracks".into()];
+            action.extend_from_slice(rest);
+            return desktop::client(repo.to_str().ok_or(USAGE)?, &action)
+                .map_err(|e| e.to_string());
+        }
+        let opts = tracks::Options::parse(rest).map_err(|e| e.to_string())?;
+        if opts.import {
+            return Err("use the paired desktop for verified import".into());
+        }
         println!(
             "{}",
-            tracks::generate(Path::new(repo), count)
+            tracks::create(Path::new(repo), &opts, false)
                 .map_err(|e| e.to_string())?
                 .display()
         );
