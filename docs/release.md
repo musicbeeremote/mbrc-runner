@@ -8,7 +8,7 @@ Copy the public keys alongside the downloads. Check the release tag’s
 Use the corresponding previously pinned key below. Never accept a revoked
 key. The examples use the initial signer, `release-1.pub`. Use GitHub CLI and Minisign. Stop on any
 failure. These examples assume the repository is `musicbeeremote/mbrc-runner`
-and version 0.1.0. Select the intended tag and file before running them.
+and version 0.6.0. Select the intended tag and file before running them.
 
 ## Linux
 
@@ -35,17 +35,17 @@ remain usable without the skill. A different previous binary is retained under
 To roll back to a trusted release, run the installer with the older tag.
 The installer does not change shell profiles or pairing material.
 
-For a manual check and install with the example version, use the commands below.
+For a manual CLI-only installation use the commands below. Use the installer above for the matching skill.
 
 ```sh
 set -eu
-file=mbrc-runner-0.1.0-linux-x86_64.tar.gz
+file=mbrc-runner-0.6.0-linux-x86_64.tar.gz
 repo=musicbeeremote/mbrc-runner
-gh attestation verify "$file" --repo "$repo" --signer-workflow "$repo/.github/workflows/ci.yml" --source-ref refs/tags/v0.1.0
+gh attestation verify "$file" --repo "$repo" --signer-workflow "$repo/.github/workflows/ci.yml" --source-ref refs/tags/v0.6.0
 minisign -Vm SHA256SUMS -x SHA256SUMS.minisig -p release-1.pub
 grep -Fx "$(sha256sum "$file")" SHA256SUMS
 tar -xzf "$file"
-install -Dm755 mbrc-runner-0.1.0-linux-x86_64/mbrc-runner "$HOME/.local/bin/mbrc-runner"
+install -Dm755 mbrc-runner-0.6.0-linux-x86_64/mbrc-runner "$HOME/.local/bin/mbrc-runner"
 ```
 
 Include `$HOME/.local/bin` in PATH. Install Git and follow [setup](setup.md).
@@ -54,9 +54,9 @@ Include `$HOME/.local/bin` in PATH. Install Git and follow [setup](setup.md).
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$file = 'mbrc-runner-0.1.0-windows-x86_64-setup.exe'
+$file = 'mbrc-runner-0.6.0-windows-x86_64-setup.exe'
 $repo = 'musicbeeremote/mbrc-runner'
-gh attestation verify $file --repo $repo --signer-workflow "$repo/.github/workflows/ci.yml" --source-ref refs/tags/v0.1.0
+gh attestation verify $file --repo $repo --signer-workflow "$repo/.github/workflows/ci.yml" --source-ref refs/tags/v0.6.0
 if ($LASTEXITCODE) { throw 'Provenance verification failed' }
 minisign -Vm SHA256SUMS -x SHA256SUMS.minisig -p release-1.pub
 if ($LASTEXITCODE) { throw 'Signature verification failed' }
@@ -102,7 +102,7 @@ are external to Windows Authenticode. Windows may show an unknown publisher.
    Run **CI and release** manually. It tests both platforms, packages the
    native builds, checks installation and removal on Windows and signs with
    a disposable key. This rehearsal skips production secrets and publication.
-4. Update Cargo.toml and Cargo.lock together. After review and green CI, tag
+4. Update the root, tray and win32 package versions and Cargo.lock together. After review and green CI, tag
    the reviewed commit with `v` plus the exact package version and push the
    tag. CI verifies all three packages against the signed manifest, attests
    all five files and creates a release. Versions containing a hyphen are
