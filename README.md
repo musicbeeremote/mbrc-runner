@@ -23,6 +23,9 @@ For a VM with a media library, [separate the broker, builder and test desktop](d
   incremental builds when space runs low.
 - [Generate disposable tracks](docs/isolation.md#disposable-tracks) on the
   paired desktop in WAV or 32 kbps MP3 format with custom genres and optional monitored-folder import.
+- Use the [v2 test library](docs/isolation.md#repeatable-v2-library) for genre
+  and sorting checks. [Compare saved runs](docs/roadmap.md#compare-saved-runs)
+  to measure resource changes across plugin versions.
 
 ## Added in v0.6.0
 

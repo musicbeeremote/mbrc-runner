@@ -100,6 +100,21 @@ to process identity. Investigate restarts against Windows events before calling
 them crashes. Compare warmed-up and final resource trends separately. A healthy
 exit alone cannot rule out memory leaks or failures between samples.
 
+### Compare saved runs
+
+Use the same disposable library, warm-up, sample schedule and workload.
+Save each monitor run to its own JSONL file. With v0.7.0 run
+`mbrc-runner compare reference.jsonl candidate.jsonl` locally. The report
+shows peaks, first-to-last changes, latency percentiles and signed
+candidate minus reference differences. A missing baseline latency remains
+null. Only interpret latency differences between identical probes. A
+legacy handshake and a v6 capabilities request measure different work.
+
+Both files must have 2–10,000 healthy samples and matching summaries.
+Elapsed sample times must agree within 100 ms or 1%, whichever is larger.
+The comparison rejects process changes and incomplete or overrun captures.
+It cannot establish workload equivalence or assign a release verdict.
+
 ### Automate lifecycle checks
 
 With matching versions (0.5.0 or later) on both machines, use a running portable player and a disposable
@@ -125,3 +140,14 @@ and no NAS mapping for mutations, recovery and upgrade tests.
   changes, virtual tracks and resync on the disposable library.
 - Rehearse the [plugin release](https://github.com/musicbeeremote/mbrc-plugin/issues/367)
   including an upgrade and rollback. Review evidence for personal data before sharing.
+
+
+### Plugin v2.0.0 checks
+
+| Plugin issue | Evidence to collect |
+| --- | --- |
+| [#369](https://github.com/musicbeeremote/mbrc-plugin/issues/369) | Use the [v2 preset](isolation.md#repeatable-v2-library) to test chronological versus alphabetical order, missing years, artist filters, paging and ties. Test partial imports separately for date added. |
+| [#365](https://github.com/musicbeeremote/mbrc-plugin/issues/365) and [#375](https://github.com/musicbeeremote/mbrc-plugin/issues/375) | Compare source tags with v6 genre arrays. Check unrated, bomb and star transitions on disposable tracks in Android and web. Keep client assertions in those repositories. |
+| [#87](https://github.com/musicbeeremote/mbrc-plugin/issues/87) | Use the plugin project’s dedicated CUE inputs for segment identity, seeking and unavailable mutations. Ordinary MP3s cannot cover these cases. |
+| [#366](https://github.com/musicbeeremote/mbrc-plugin/issues/366) and [#223](https://github.com/musicbeeremote/mbrc-plugin/issues/223) | Compare warmed baseline, production and candidate runs. Record two-client recovery, 20 restarts and the eight-hour soak. Use separate artwork stress fixtures. |
+| [#367](https://github.com/musicbeeremote/mbrc-plugin/issues/367) | Verify the exact plugin candidate, version stamps, installer, upgrade and rollback on a disposable installation. Runner signing exercises cover runner artifacts only. |

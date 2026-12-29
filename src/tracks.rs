@@ -13,11 +13,18 @@ pub enum Format {
     Mp3,
 }
 
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Preset {
+    V2,
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Options {
     #[serde(default)]
     pub format: Format,
+    pub preset: Option<Preset>,
     pub count: u32,
     pub genre: Option<String>,
     pub import: bool,
@@ -31,7 +38,8 @@ impl Options {
             .collect::<std::result::Result<Vec<_>, _>>()?
             .into_iter()
             .peekable();
-        let count = if args.peek().is_some_and(|s| !s.starts_with("--")) {
+        let explicit_count = args.peek().is_some_and(|s| !s.starts_with("--"));
+        let count = if explicit_count {
             args.next().unwrap().parse()?
         } else {
             6
@@ -39,12 +47,19 @@ impl Options {
         let mut opts = Self {
             count,
             format: Format::Wav,
+            preset: None,
             genre: None,
             import: false,
         };
         let mut format = None;
         while let Some(flag) = args.next() {
             match flag {
+                "--preset"
+                    if opts.preset.is_none() && !explicit_count && args.next() == Some("v2") =>
+                {
+                    opts.preset = Some(Preset::V2);
+                    opts.count = 8;
+                }
                 "--format" if format.is_none() => {
                     format = Some(match args.next() {
                         Some("mp3") => Format::Mp3,
@@ -58,16 +73,25 @@ impl Options {
                 "--import" if !opts.import => opts.import = true,
                 _ => {
                     return Err(
-                        "expected [count] [--format wav|mp3] [--genre NAME] [--import]".into(),
+                        "expected [count] [--format wav|mp3] [--genre NAME] or --preset v2, optionally with --import".into(),
                     );
                 }
             }
         }
-        opts.format = format.unwrap_or_default();
+        opts.format = format.unwrap_or(if opts.preset.is_some() {
+            Format::Mp3
+        } else {
+            Format::Wav
+        });
         opts.validate()?;
         Ok(opts)
     }
     pub fn validate(&self) -> Result<()> {
+        if self.preset.is_some()
+            && (self.count != 8 || self.genre.is_some() || self.format != Format::Mp3)
+        {
+            return Err("v2 uses eight MP3 tracks with fixed genres".into());
+        }
         if !(1..=50).contains(&self.count) {
             return Err("expected 1..50 tracks".into());
         }
@@ -85,6 +109,67 @@ impl Options {
     }
 }
 
+#[derive(serde::Serialize)]
+struct Fixture<'a> {
+    title: String,
+    artist: &'static str,
+    album: String,
+    year: &'static str,
+    genre: &'a str,
+    track: String,
+}
+
+impl Options {
+    fn fixture(&self, batch: &str, index: u32) -> Fixture<'_> {
+        if self.preset.is_some() {
+            let group = ((index - 1) / 2) as usize;
+            Fixture {
+                title: format!("{batch} Track {index:02}"),
+                album: format!("{batch} {}", ["Amber", "Birch", "Cedar", "Dawn"][group]),
+                artist: if group == 3 {
+                    "MBRC Beta"
+                } else {
+                    "MBRC Alpha"
+                },
+                year: ["2020", "1998", "", "2020"][group],
+                genre: [
+                    "Jazz",
+                    "Jazz; Fusion",
+                    "Fusion",
+                    "",
+                    "Été",
+                    "Rock",
+                    "Rock; Jazz",
+                    "",
+                ][index as usize - 1],
+                track: ((index - 1) % 2 + 1).to_string(),
+            }
+        } else {
+            Fixture {
+                title: format!("MBRC Synthetic {index:02}"),
+                album: batch.to_owned(),
+                artist: "MBRC Synthetic",
+                year: "",
+                genre: self.genre.as_deref().unwrap_or_default(),
+                track: String::new(),
+            }
+        }
+    }
+
+    pub fn report(&self, batch: &str) -> serde_json::Value {
+        let mut report = serde_json::json!({"batch":batch,"format":self.format,"count":self.count,"genre":self.genre,"imported":self.import});
+        if self.preset.is_some() {
+            report["preset"] = serde_json::json!(self.preset);
+            report["fixtures"] = serde_json::json!(
+                (1..=self.count)
+                    .map(|i| self.fixture(batch, i))
+                    .collect::<Vec<_>>()
+            );
+        }
+        report
+    }
+}
+
 fn chunk(id: &[u8; 4], data: &[u8]) -> Vec<u8> {
     let mut bytes = id.to_vec();
     bytes.extend((data.len() as u32).to_le_bytes());
@@ -95,15 +180,26 @@ fn chunk(id: &[u8; 4], data: &[u8]) -> Vec<u8> {
     bytes
 }
 
-fn tags(format: Format, album: &str, index: u32, genre: Option<&str>) -> Vec<u8> {
+fn tags(format: Format, fixture: Fixture) -> Vec<u8> {
     let mut info = b"INFO".to_vec();
     let mut frames = Vec::new();
-    let title = format!("MBRC Synthetic {index:02}");
+
     for (field, frame, text) in [
-        (b"INAM", b"TIT2", title.as_str()),
-        (b"IPRD", b"TALB", album),
-        (b"IART", b"TPE1", "MBRC Synthetic"),
-        (b"IGNR", b"TCON", genre.unwrap_or_default()),
+        (b"INAM", b"TIT2", fixture.title.as_str()),
+        (b"IPRD", b"TALB", fixture.album.as_str()),
+        (b"IART", b"TPE1", fixture.artist),
+        (b"IGNR", b"TCON", fixture.genre),
+        (b"ICRD", b"TYER", fixture.year),
+        (b"ITRK", b"TRCK", fixture.track.as_str()),
+        (
+            b"IAAR",
+            b"TPE2",
+            if fixture.track.is_empty() {
+                ""
+            } else {
+                fixture.artist
+            },
+        ),
     ] {
         if text.is_empty() {
             continue;
@@ -226,7 +322,7 @@ pub fn create(root: &Path, opts: &Options, remote: bool) -> Result<PathBuf> {
             .path()
             .join(format!("MBRC Synthetic {i:02} - Silence {seconds}s"));
         let metadata = if opts.format == Format::Mp3 || opts.genre.is_some() || opts.import {
-            tags(opts.format, album, i, opts.genre.as_deref())
+            tags(opts.format, opts.fixture(album, i))
         } else {
             Vec::new()
         };
@@ -260,10 +356,10 @@ pub fn confirmed(text: &str, album: &str, opts: &Options) -> bool {
     };
     items.len() == opts.count as usize
         && (1..=opts.count).all(|i| {
-            let title = format!("MBRC Synthetic {i:02}");
+            let expected = opts.fixture(album, i);
             items.iter().any(|item| {
-                item.album == album
-                    && item.title == title
+                item.album == expected.album
+                    && item.title == expected.title
                     && opts
                         .genre
                         .as_ref()
@@ -279,6 +375,7 @@ fn generate(root: &Path, count: u32) -> Result<PathBuf> {
         &Options {
             count,
             format: Format::Wav,
+            preset: None,
             genre: None,
             import: false,
         },
@@ -340,6 +437,43 @@ mod tests {
         }
         assert!(create(root, &Options::parse(&[]).unwrap(), true).is_err());
     }
+    #[test]
+    fn v2_preset_keeps_batch_identity_and_exposes_expected_tags() {
+        let opts = Options::parse(&["--preset".into(), "v2".into(), "--import".into()]).unwrap();
+        let report = opts.report("batch");
+        assert_eq!(report["count"], 8);
+        assert_eq!(report["format"], "mp3");
+        let items = report["fixtures"].as_array().unwrap();
+        assert_eq!(items[1]["genre"], "Jazz; Fusion");
+        assert_eq!(items[2]["genre"], "Fusion");
+        assert_eq!(items[3]["genre"], "");
+        assert_eq!(items[4]["year"], "");
+        assert_ne!(items[0]["artist"], items[7]["artist"]);
+        let returned: Vec<_> = items
+            .iter()
+            .map(|t| serde_json::json!({"album":t["album"],"title":t["title"],"genre":[]}))
+            .collect();
+        let response = serde_json::to_string(&returned).unwrap();
+        assert!(confirmed(&response, "batch", &opts));
+        assert!(!confirmed(&response, "other", &opts));
+        for invalid in [
+            "1 --preset v2",
+            "--preset v3",
+            "--preset v2 --genre rock",
+            "--format wav --preset v2",
+        ] {
+            assert!(
+                Options::parse(
+                    &invalid
+                        .split_whitespace()
+                        .map(Into::into)
+                        .collect::<Vec<_>>()
+                )
+                .is_err()
+            );
+        }
+    }
+
     #[test]
     fn mp3_import_has_id3_and_complete_silent_frames() {
         let tmp = tempfile::tempdir().unwrap();

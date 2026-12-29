@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$PortableRoot,
-    [Parameter(Mandatory)][ValidateSet('checktracks','waittracks','metrics','status','start','stop','restart','deploy')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('checktracks','waittracks','waitpreset','metrics','status','start','stop','restart','deploy')][string]$Action,
     [string]$Bundle,
     [ValidateSet('api','baseline','legacy')][string]$Mode = 'api',
     [string]$ReportSha256
@@ -111,17 +111,18 @@ function Update-Player {
     }
 }
 
-if ($Action -in 'checktracks','waittracks') {
+if ($Action -in 'checktracks','waittracks','waitpreset') {
     if ($Mode -ne 'api' -or !(Test-Api (Get-Player))) { throw 'Start the v6 test player first' }
     if (@([IO.DriveInfo]::GetDrives() | Where-Object DriveType -eq 'Network').Count) { throw 'Disconnect mapped network drives before importing' }
     $album = 'MBRC-Synthetic-Preflight'
-    if ($Action -eq 'waittracks') {
+    if ($Action -in 'waittracks','waitpreset') {
         $album = Split-Path -Leaf $Bundle
         if ($album -cnotmatch '^MBRC-Synthetic-[a-zA-Z0-9]{16}$') { throw 'Invalid batch' }
         $count = @(Get-ChildItem -LiteralPath $Bundle -File | Where-Object { $_.Extension -in '.wav','.mp3' }).Count
         if ($count -lt 1 -or $count -gt 50) { throw 'Invalid batch size' }
     }
-    $body = [Text.Encoding]::UTF8.GetBytes((@{album=$album;limit=50} | ConvertTo-Json -Compress))
+    $filter = if ($Action -eq 'waitpreset') { @{query=$album;limit=50} } else { @{album=$album;limit=50} }
+    $body = [Text.Encoding]::UTF8.GetBytes(($filter | ConvertTo-Json -Compress))
     $deadline = [DateTime]::UtcNow.AddSeconds(45)
     do {
         $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:3000/api/v6/library_tracks')

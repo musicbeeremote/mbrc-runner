@@ -165,6 +165,29 @@ silent WAV files and accepts 1–50. Both local and paired commands accept
 at 48 kHz with ID3v2.3 tags and rounds up to whole 24 ms frames. The optional genre is a single value
 up to 128 UTF-8 bytes. Keep destructive operations limited to these files.
 
+### Repeatable v2 library
+
+With the same isolation and import prerequisites, run
+`mbrc-runner test-tracks @desktop --preset v2 --import` once. Omit
+`--import` for files only. Local generation also accepts `--preset v2`.
+The preset fixes the count, format and genres. It produces eight MP3s,
+two tracks per album. Each run prefixes titles and albums with a fresh
+batch ID to distinguish repeated imports.
+
+| Album | Album artist | Year | First genre tag | Second genre tag |
+| --- | --- | --- | --- | --- |
+| Amber | MBRC Alpha | 2020 | Jazz | Jazz; Fusion |
+| Birch | MBRC Alpha | 1998 | Fusion | absent |
+| Cedar | MBRC Alpha | absent | Été | Rock |
+| Dawn | MBRC Beta | 2020 | Rock; Jazz | absent |
+
+The paired reply includes the expected tags in `fixtures`. Import confirmation
+matches all eight titles and albums by batch. Compare the observed genre
+arrays, artist, years and ordering separately in the client. A semicolon
+in a source tag may be interpreted differently by different player settings.
+Keep a single batch across comparisons. Never rely on a filename to
+identify a MusicBee library entry.
+
 ## Update an existing portable test plugin (unreleased)
 
 Use the [verified bundle retrieval procedure](worker.md#retrieve-a-verified-plugin-bundle-protocol-v5-unreleased).
