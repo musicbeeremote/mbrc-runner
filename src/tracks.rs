@@ -1,3 +1,4 @@
+pub mod cleanup;
 use crate::stage::{Result, check};
 use std::{
     fs::{self, File},
@@ -262,8 +263,7 @@ fn silence(path: &Path, seconds: u32, metadata: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub fn create(root: &Path, opts: &Options, remote: bool) -> Result<PathBuf> {
-    opts.validate()?;
+fn portable_data(root: &Path) -> Result<PathBuf> {
     if !root.is_absolute() || root.components().any(|c| c == Component::ParentDir) {
         return Err("expected an absolute portable directory and 1..50 tracks".into());
     }
@@ -275,7 +275,31 @@ pub fn create(root: &Path, opts: &Options, remote: bool) -> Result<PathBuf> {
         check(dir, true)?
     }
     check(&root.join("MusicBee.exe"), false)?;
-    let data = root.join("TestData");
+    Ok(root.join("TestData"))
+}
+
+fn generate_file(folder: &Path, album: &str, opts: &Options, i: u32) -> Result<PathBuf> {
+    let seconds = i + 5;
+    let stem = folder.join(format!("MBRC Synthetic {i:02} - Silence {seconds}s"));
+    let metadata = if opts.format == Format::Mp3 || opts.genre.is_some() || opts.import {
+        tags(opts.format, opts.fixture(album, i))
+    } else {
+        Vec::new()
+    };
+    let path = stem.with_extension(match opts.format {
+        Format::Wav => "wav",
+        Format::Mp3 => "mp3",
+    });
+    match opts.format {
+        Format::Wav => silence(&path, seconds, &metadata)?,
+        Format::Mp3 => mp3_silence(&path, seconds, &metadata)?,
+    }
+    Ok(path)
+}
+
+pub fn create(root: &Path, opts: &Options, remote: bool) -> Result<PathBuf> {
+    opts.validate()?;
+    let data = portable_data(root)?;
     if !data.try_exists()? {
         fs::create_dir(&data)?
     }
@@ -317,20 +341,9 @@ pub fn create(root: &Path, opts: &Options, remote: bool) -> Result<PathBuf> {
         .to_str()
         .ok_or("invalid batch name")?;
     for i in 1..=opts.count {
-        let seconds = i + 5;
-        let stem = batch
-            .path()
-            .join(format!("MBRC Synthetic {i:02} - Silence {seconds}s"));
-        let metadata = if opts.format == Format::Mp3 || opts.genre.is_some() || opts.import {
-            tags(opts.format, opts.fixture(album, i))
-        } else {
-            Vec::new()
-        };
-        match opts.format {
-            Format::Wav => silence(&stem.with_extension("wav"), seconds, &metadata)?,
-            Format::Mp3 => mp3_silence(&stem.with_extension("mp3"), seconds, &metadata)?,
-        }
+        generate_file(batch.path(), album, opts, i)?;
     }
+    cleanup::record(root, album, opts)?;
     if opts.import {
         let dest = watched.join(album);
         if dest.try_exists()? {

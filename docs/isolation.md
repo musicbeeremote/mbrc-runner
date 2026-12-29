@@ -150,7 +150,7 @@ requested genre. It returns JSON with `batch`, `format`, `count`, `genre` and
 `imported`. If confirmation fails, inspect the named batch and library
 before retrying. MusicBee may still finish importing. Each retry creates
 another batch. Remote creation stops at 16 retained batches across both
-directories. Review old batches locally. The runner never deletes them.
+directories. Cleanup is a separate, explicit operation.
 
 For local generation without import, set `$portable` to the portable
 folder containing MusicBee.exe and run as the test desktop account.
@@ -187,6 +187,30 @@ arrays, artist, years and ordering separately in the client. A semicolon
 in a source tag may be interpreted differently by different player settings.
 Keep a single batch across comparisons. Never rely on a filename to
 identify a MusicBee library entry.
+
+### Clean one generated batch
+
+Use the exact batch ID from the generation report. Check the preview and
+confirm that the files are no longer needed. For a monitored batch, stop
+the disposable player before applying cleanup. Keep other programs from
+editing the folder during removal.
+
+```sh
+mbrc-runner desktop @desktop clean-tracks "$batch" --dry-run
+mbrc-runner desktop @desktop clean-tracks "$batch" --apply
+```
+
+The desktop uses its local generation record under `.mbrc-track-batches`
+to recreate expected files in temporary storage. It checks every file
+byte for byte before removing any. An absent record, changed tag, link,
+extra file or ambiguous location blocks cleanup. There is no force option.
+Older batches without records require local review. On success it removes
+the matching files, empty batch directory and its record. Removal is
+per file. Inspect any interrupted operation locally before continuing.
+
+The runner does not remove MusicBee database entries. A monitored folder
+may trigger MusicBee's own reconciliation on startup. Only use this in
+a disposable database with the real library disconnected.
 
 ## Update an existing portable test plugin (unreleased)
 
