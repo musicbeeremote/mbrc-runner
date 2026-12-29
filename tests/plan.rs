@@ -926,6 +926,23 @@ fn desktop_rejects_build_clients_and_worker_requests() {
             .join("MBRC Synthetic 01 - Silence 6s.mp3")
             .is_file()
     );
+    let preset = Command::new(runner)
+        .env("HOME", dir.path())
+        .args(["test-tracks", "@desktop", "--preset", "v2"])
+        .output()
+        .unwrap();
+    assert!(
+        preset.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preset.stderr)
+    );
+    let matrix: Value = serde_json::from_slice(&preset.stdout).unwrap();
+    assert_eq!(matrix["fixtures"].as_array().unwrap().len(), 8);
+    let tracks = root
+        .path()
+        .join("TestData")
+        .join(matrix["batch"].as_str().unwrap());
+    assert_eq!(tracks.read_dir().unwrap().count(), 8);
     let request = |identity: &Path, flag: &str| {
         Command::new(runner)
             .env("MBRC_DESKTOP_IDENTITY", identity)
@@ -935,7 +952,7 @@ fn desktop_rejects_build_clients_and_worker_requests() {
     };
     assert!(!request(&builder, "1").status.success());
     assert!(!request(&client, "--import").status.success());
-    assert_eq!(root.path().join("TestData").read_dir().unwrap().count(), 2);
+    assert_eq!(root.path().join("TestData").read_dir().unwrap().count(), 3);
 }
 
 #[test]

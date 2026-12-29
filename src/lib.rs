@@ -20,7 +20,7 @@ use std::io;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-const USAGE: &str = "mbrc-runner setup\nmbrc-runner update [--check|--rollback]\nmbrc-runner doctor\nmbrc-runner pair <identity> client|server\nmbrc-runner clean <destination> [--dry-run]\nmbrc-runner cache <destination> [--clean]\nmbrc-runner check <destination>\nmbrc-runner plan <repository> [target] [--from <base>]\nmbrc-runner stage <repository> <store> [target] [--from <base>]\nmbrc-runner sync <repository> <destination> [target]\nmbrc-runner verify <repository> <destination> [target]\nmbrc-runner fetch <report.json> <destination> <output-parent>\nmbrc-runner cancel <destination> <job-id>\nmbrc-runner worker <root> [--profile <absolute-path>]\nmbrc-runner quic-init <identity> server|client\nmbrc-runner quic-enroll <identity> <peer-certificate> <sha256>\nmbrc-runner quic-revoke <identity>\nmbrc-runner quic-broker <ip:port> <server-identity> <loopback:port> <client-identity>\nmbrc-runner quic-listen <ip:port> <identity> <root> [--profile <absolute-path>]\nmbrc-runner test-tracks <portable-root|@desktop> [count] [--format wav|mp3] [--genre NAME] [--import]\nmbrc-runner desktop <destination> test-tracks [count] [--format wav|mp3] [--genre NAME] [--import]\nmbrc-runner cycles <destination> <count>\nmbrc-runner monitor <destination> [samples] [interval-seconds]\nmbrc-runner desktop <destination> status|start|stop|restart\nmbrc-runner plugin fetch <vX.Y.Z>\nmbrc-runner desktop <destination> plugin archive|restore|status\nmbrc-runner desktop <destination> plugin install <vX.Y.Z>\nmbrc-runner desktop <destination> plugin select <vX.Y.Z>\nmbrc-runner desktop <destination> deploy <report.json> <bundle>\nmbrc-runner quic-desktop <ip:port> <identity> <portable-root>\ndestination = quic://ip:port, @build or @desktop";
+const USAGE: &str = "mbrc-runner setup\nmbrc-runner update [--check|--rollback]\nmbrc-runner doctor\nmbrc-runner pair <identity> client|server\nmbrc-runner clean <destination> [--dry-run]\nmbrc-runner cache <destination> [--clean]\nmbrc-runner check <destination>\nmbrc-runner plan <repository> [target] [--from <base>]\nmbrc-runner stage <repository> <store> [target] [--from <base>]\nmbrc-runner sync <repository> <destination> [target]\nmbrc-runner verify <repository> <destination> [target]\nmbrc-runner fetch <report.json> <destination> <output-parent>\nmbrc-runner cancel <destination> <job-id>\nmbrc-runner worker <root> [--profile <absolute-path>]\nmbrc-runner quic-init <identity> server|client\nmbrc-runner quic-enroll <identity> <peer-certificate> <sha256>\nmbrc-runner quic-revoke <identity>\nmbrc-runner quic-broker <ip:port> <server-identity> <loopback:port> <client-identity>\nmbrc-runner quic-listen <ip:port> <identity> <root> [--profile <absolute-path>]\nmbrc-runner test-tracks <portable-root|@desktop> [count|--preset v2] [--format wav|mp3] [--genre NAME] [--import]\nmbrc-runner desktop <destination> test-tracks [count|--preset v2] [--format wav|mp3] [--genre NAME] [--import]\nmbrc-runner cycles <destination> <count>\nmbrc-runner compare <reference.jsonl> <candidate.jsonl>\nmbrc-runner monitor <destination> [samples] [interval-seconds]\nmbrc-runner desktop <destination> status|start|stop|restart\nmbrc-runner plugin fetch <vX.Y.Z>\nmbrc-runner desktop <destination> plugin archive|restore|status\nmbrc-runner desktop <destination> plugin install <vX.Y.Z>\nmbrc-runner desktop <destination> plugin select <vX.Y.Z>\nmbrc-runner desktop <destination> deploy <report.json> <bundle>\nmbrc-runner quic-desktop <ip:port> <identity> <portable-root>\ndestination = quic://ip:port, @build or @desktop";
 
 #[derive(Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -189,6 +189,13 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
             count.to_str().and_then(|n| n.parse().ok()).ok_or(USAGE)?,
         )
         .map_err(|e| e.to_string());
+    }
+    if cmd == "compare" {
+        let [candidate] = rest else {
+            return Err(USAGE.into());
+        };
+        return monitor::compare::run(Path::new(repo), Path::new(candidate))
+            .map_err(|e| e.to_string());
     }
     if cmd == "monitor" {
         return monitor::run(repo.to_str().ok_or(USAGE)?, rest).map_err(|e| e.to_string());

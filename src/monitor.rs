@@ -1,3 +1,4 @@
+pub mod compare;
 use crate::{desktop, stage::Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -45,6 +46,9 @@ struct Summary {
 }
 
 impl Summary {
+    fn report(&self, count: usize) -> serde_json::Value {
+        json!({"summary":self,"samples":count,"api_p50_ms":self.percentile(50),"api_p95_ms":self.percentile(95)})
+    }
     fn record(&mut self, sample: Option<&Sample>) {
         match sample {
             None => self.unavailable += 1,
@@ -126,11 +130,7 @@ pub fn run(destination: &str, args: &[OsString]) -> Result<()> {
         }
     }
     summary.latencies.sort_unstable();
-    writeln!(
-        out,
-        "{}",
-        json!({"summary":summary,"samples":count,"api_p50_ms":summary.percentile(50),"api_p95_ms":summary.percentile(95)})
-    )?;
+    writeln!(out, "{}", summary.report(count))?;
     if !summary.healthy() {
         return Err("monitor detected incomplete or unhealthy samples".into());
     }

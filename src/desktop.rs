@@ -206,12 +206,17 @@ fn execute(root: &Path, mut input: impl Read) -> Result<String> {
             .to_str()
             .ok_or("invalid batch name")?;
         if options.import {
-            let reply = run_player(root, "waittracks", "api", &batch, None);
+            let action = if options.preset.is_some() {
+                "waitpreset"
+            } else {
+                "waittracks"
+            };
+            let reply = run_player(root, action, "api", &batch, None);
             if !reply.is_ok_and(|text| crate::tracks::confirmed(&text, album, options)) {
                 return Err(format!("batch {album} created, import or genre not confirmed. Check the monitored folder before retrying").into());
             }
         }
-        return Ok(serde_json::json!({"batch":album,"format":options.format,"count":options.count,"genre":options.genre,"imported":options.import}).to_string());
+        return Ok(options.report(album).to_string());
     }
     if matches!(request, Request::Stop {}) {
         return run_player(root, "stop", "api", staging.path(), None);
@@ -290,7 +295,7 @@ fn run_player(
         .arg(action)
         .arg("-Mode")
         .arg(mode);
-    if action == "waittracks" {
+    if matches!(action, "waittracks" | "waitpreset") {
         command.arg("-Bundle").arg(staging);
     }
     if let Some(pin) = pin {

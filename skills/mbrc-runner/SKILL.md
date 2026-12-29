@@ -29,9 +29,12 @@ Keep work within the requested task.
 
 Only when authorized and isolation is confirmed, use
 `mbrc-runner test-tracks @desktop 3 --genre "Synth Pop"` to create a fresh
-batch. Use `--format mp3` for compact tracks or omit it for WAV. Add `--import` only with a prepared monitored folder and a running
+batch. Use `--format mp3` for compact tracks or omit it for WAV. For a
+repeatable eight-track library use `mbrc-runner test-tracks @desktop --preset v2`.
+Add `--import` only with a prepared monitored folder and a running
 v6 test player. Require success and `imported: true` before using the
-returned batch as an album filter. If confirmation fails, report the batch
+returned batch as an album filter. For the preset use each album from
+`fixtures` and check observed metadata separately. If confirmation fails, report the batch
 and stop. A delayed import may still complete. Never retry automatically
 or change the library configuration.
 
@@ -92,7 +95,8 @@ Report the observed environment separately from app test results.
 
 For a requested comparison, keep the library, workload and warm-up period
 constant. Use `mbrc-runner monitor @desktop 30 5` for 30 samples at five-second
-intervals. Compare CPU time deltas within one process, memory and handles.
+intervals. Use `mbrc-runner compare reference.jsonl candidate.jsonl` on
+two completed monitor reports with matching schedules. Compare CPU time deltas within one process, memory and handles.
 Baseline samples have no API timing. Legacy and current API timings measure
 different operations. Only run `mbrc-runner cycles @desktop 5` for an
 authorized restart test. Its elapsed time includes shutdown and runner work.
