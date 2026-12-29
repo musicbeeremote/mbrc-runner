@@ -69,7 +69,7 @@ Provide preview, installation and removal procedures for both components.
 
 ## Monitor MusicBee
 
-Use runner 0.4.0 on both machines and start the limited desktop companion.
+Use matching runner versions (0.4.0 or later) on both machines and start the limited desktop companion.
 Warm up the portable player and confirm one healthy sample before collecting
 eight hours of observations at five-minute intervals.
 
@@ -94,7 +94,7 @@ exit alone cannot rule out memory leaks or failures between samples.
 
 ### Automate lifecycle checks
 
-With 0.5.0 on both machines, use a running portable player and a disposable
+With matching versions (0.5.0 or later) on both machines, use a running portable player and a disposable
 library. Close unrelated clients and attach the test clients first. Run
 `mbrc-runner cycles @desktop 20 > cycles.jsonl` to request 20 graceful restarts.
 The command accepts 1 through 100 cycles, checks API health before and after

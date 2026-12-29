@@ -13,14 +13,28 @@ For a VM with a media library, [separate the broker, builder and test desktop](d
 
 [Set up the desktop companion](docs/setup.md#guided-windows-setup) to control the portable test player and deploy reviewed builds.
 
-[Compare signed plugin releases, development builds and plugin-free baselines](docs/setup.md#compare-plugin-versions) using the [app test matrix](docs/setup.md#app-compatibility-matrix).
+## What's new in v0.6.0
 
-On Windows the [optional tray companion](docs/setup.md#use-the-optional-windows-tray) can start at sign-in and manage the limited desktop session without a console.
+- [Compare plugin versions](docs/setup.md#compare-plugin-versions) using a
+  signed production release, your development build or a plugin-free baseline.
+  Each release keeps separate settings. Restore the original when finished.
+- [Prepare an agent session](#set-up-the-environment-for-agents) with the
+  versioned Linux skill, local-only version selection and JSON readiness.
+- [Identify Windows processes](docs/setup.md#windows-processes) by role.
+  Existing scheduled tasks and firewall rules keep working with their
+  original paths. Migration to dedicated executables is optional.
+- [Save a read-only NAS login](docs/setup.md#use-the-optional-windows-tray)
+  separately from the launcher login. Connecting the drive remains manual.
 
-[Monitor MusicBee during a robustness run](docs/roadmap.md#monitor-musicbee) with runner 0.4.0 on both machines.
+**Upgrading from v0.5.0** — finish active builds and choose **Exit** from the
+old tray before running Windows setup. See [pausing workers](docs/setup.md#pausing-workers-during-upgrades).
+Upgrade both ends before switching plugins. Reopen **MusicBee Remote Runner
+Tray** and run `mbrc-runner doctor` to check the paired environment.
 
-With 0.5.0, [inspect or clear the worker build cache](docs/worker.md#build-cache) or
-[run restart cycles](docs/roadmap.md#automate-lifecycle-checks).
+See also [monitoring](docs/roadmap.md#monitor-musicbee),
+[restart cycles](docs/roadmap.md#automate-lifecycle-checks),
+[build cache management](docs/worker.md#build-cache) and the
+[app test matrix](docs/setup.md#app-compatibility-matrix).
 
 ## Install on Linux
 
