@@ -521,9 +521,13 @@ fn exercise_quic(brokered: bool) {
     let bytes: Value = serde_json::from_slice(&usage.stdout).unwrap();
     assert_eq!(bytes["cargo_bytes"], 0);
     assert!(bytes["available_bytes"].as_u64().unwrap() > 0);
-    let status: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let mut status: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(status["worker"], env!("CARGO_PKG_VERSION"));
     assert_eq!(status["verification_enabled"], cfg!(unix));
+    assert!(status["available_bytes"].is_u64());
+    assert_eq!(status["cargo_bytes"], 0);
+    status.as_object_mut().unwrap().remove("available_bytes");
+    status.as_object_mut().unwrap().remove("cargo_bytes");
     let home = tempdir().unwrap();
     let config = home.path().join(".config/mbrc-runner");
     let saved = config.join("client");
@@ -586,6 +590,17 @@ fn exercise_quic(brokered: bool) {
     let cache = store.path().join("cargo-cache");
     fs::create_dir(&cache).unwrap();
     fs::write(cache.join("object"), b"cached").unwrap();
+    let preview = Command::new(runner)
+        .env("MBRC_QUIC_IDENTITY", &client)
+        .args(["clean", &addr, "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(preview.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&preview.stdout).unwrap()["logical_bytes_to_remove"],
+        6
+    );
+    assert_eq!(fs::read(cache.join("object")).unwrap(), b"cached");
     assert!(!clean(&outsider).status.success());
     assert!(cache.exists());
     #[cfg(windows)]
@@ -640,13 +655,19 @@ fi
 "#,
         )
         .unwrap();
-        let cleaned = clean(&client);
+        let cleaned = Command::new(runner)
+            .env("MBRC_QUIC_IDENTITY", &client)
+            .args(["clean", &addr])
+            .output()
+            .unwrap();
         assert!(
             cleaned.status.success(),
             "{}",
             String::from_utf8_lossy(&cleaned.stderr)
         );
         let report: Value = serde_json::from_slice(&cleaned.stdout).unwrap();
+        assert_eq!(report["logical_bytes_removed"], 6);
+        assert!(report["reclaimed_bytes"].is_u64());
         assert_eq!(report["before"]["cargo_bytes"], 6);
         assert_eq!(report["after"]["cargo_bytes"], 0);
         assert!(!cache.exists());

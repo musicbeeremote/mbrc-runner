@@ -57,14 +57,24 @@ fn size(path: &Path) -> Result<u64> {
     Ok(total)
 }
 
-fn limit() -> Result<u64> {
-    match std::env::var("MBRC_CACHE_LIMIT_GIB") {
-        Ok(value) => value
-            .parse::<u64>()?
-            .checked_mul(GIB)
-            .filter(|v| *v > 0)
-            .ok_or_else(|| "invalid MBRC_CACHE_LIMIT_GIB".into()),
-        Err(std::env::VarError::NotPresent) => Ok(8 * GIB),
+fn gib(name: &str, value: &str) -> Result<u64> {
+    if name == "MBRC_CACHE_LIMIT_GIB" && value == "unlimited" {
+        return Ok(u64::MAX);
+    }
+    if value.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(n) = value.parse::<u64>()
+        && n > 0
+        && let Some(bytes) = n.checked_mul(GIB)
+    {
+        return Ok(bytes);
+    }
+    Err(format!("invalid {name}").into())
+}
+
+fn setting(name: &str, default: u64) -> Result<u64> {
+    match std::env::var(name) {
+        Ok(value) => gib(name, &value),
+        Err(std::env::VarError::NotPresent) => Ok(default),
         Err(e) => Err(e.into()),
     }
 }
@@ -73,8 +83,11 @@ pub fn inspect(root: &Path) -> Result<Usage> {
     Ok(Usage {
         available_bytes: available(root)?,
         cargo_bytes: size(&root.join("cargo-cache"))?,
-        limit_bytes: limit()?,
-        reserve_bytes: if cfg!(windows) { 4 * GIB } else { 64 << 20 },
+        limit_bytes: setting("MBRC_CACHE_LIMIT_GIB", 8 * GIB)?,
+        reserve_bytes: setting(
+            "MBRC_MIN_FREE_GIB",
+            if cfg!(windows) { 4 * GIB } else { 64 << 20 },
+        )?,
     })
 }
 
@@ -96,7 +109,30 @@ pub fn clean(root: &Path) -> Result<Cleanup> {
     Ok(Cleanup { before, after })
 }
 
+fn stale(dir: &Path, cutoff: std::time::SystemTime) -> Result<bool> {
+    let mut dirs = vec![dir.to_owned()];
+    while let Some(path) = dirs.pop() {
+        stage::check(&path, true)?;
+        if path.symlink_metadata()?.modified()? > cutoff {
+            return Ok(false);
+        }
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                dirs.push(entry.path())
+            } else if !entry.file_type()?.is_file() || entry.metadata()?.modified()? > cutoff {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 fn reclaim(root: &Path, usage: &Usage, required: u64) -> Result<()> {
+    reclaim_at(root, usage, required, std::time::SystemTime::now())
+}
+
+fn reclaim_at(root: &Path, usage: &Usage, required: u64, now: std::time::SystemTime) -> Result<()> {
     if usage.cargo_bytes == 0
         || (usage.cargo_bytes <= usage.limit_bytes && usage.available_bytes >= required)
     {
@@ -112,6 +148,11 @@ fn reclaim(root: &Path, usage: &Usage, required: u64) -> Result<()> {
             profiles.push(entry.path());
         }
     }
+    let cutoff = now
+        .checked_sub(std::time::Duration::from_secs(7 * 86400))
+        .ok_or("invalid clock")?;
+    let mut candidates = Vec::new();
+    let mut fallback = Vec::new();
     let mut remaining = usage.cargo_bytes;
     for base in profiles {
         for profile in ["debug", "release", "plugin"] {
@@ -120,14 +161,24 @@ fn reclaim(root: &Path, usage: &Usage, required: u64) -> Result<()> {
             if stage::check(&path, true).is_err() || stage::check(&incremental, true).is_err() {
                 continue;
             }
-            let bytes = size(&incremental)?;
-            if bytes > 0 {
-                fs::remove_dir_all(&incremental)?;
-                remaining = remaining.saturating_sub(bytes);
-                eprintln!("Cleared {bytes} logical bytes of incremental build data");
-                if remaining <= usage.limit_bytes && available(root)? >= required {
-                    return Ok(());
+            for entry in fs::read_dir(&incremental)? {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() && stale(&entry.path(), cutoff)? {
+                    candidates.push((entry.metadata()?.modified()?, entry.path()));
                 }
+            }
+            fallback.push(incremental);
+        }
+    }
+    candidates.sort();
+    for incremental in candidates.into_iter().map(|(_, path)| path).chain(fallback) {
+        let bytes = size(&incremental)?;
+        if bytes > 0 {
+            fs::remove_dir_all(&incremental)?;
+            remaining = remaining.saturating_sub(bytes);
+            eprintln!("Cleared {bytes} logical bytes of incremental build data");
+            if remaining <= usage.limit_bytes && available(root)? >= required {
+                return Ok(());
             }
         }
     }
@@ -144,7 +195,10 @@ fn footprint(tree: &Tree) -> u64 {
 
 pub fn make_room(root: &Path, tree: &Tree) -> Result<u64> {
     let usage = inspect(root)?;
-    let required = usage.reserve_bytes + 2 * footprint(tree);
+    let required = usage
+        .reserve_bytes
+        .checked_add(2 * footprint(tree))
+        .ok_or("build reserve overflow")?;
     reclaim(root, &usage, required)?;
     Ok(required)
 }
@@ -165,6 +219,39 @@ pub fn prepare(root: &Path, tree: &Tree, verify: bool) -> Result<Option<Shortage
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejects_invalid_disk_settings() {
+        for value in ["", "0", "-1", "+2", "2.5", "unlimited", "17179869184"] {
+            assert!(gib("reserve", value).is_err());
+        }
+        assert_eq!(gib("MBRC_CACHE_LIMIT_GIB", "unlimited").unwrap(), u64::MAX);
+        assert_eq!(gib("reserve", "4").unwrap(), 4 * GIB);
+    }
+
+    #[test]
+    fn stale_incremental_groups_go_before_recent_work() {
+        use std::time::{Duration, SystemTime};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let base = root.join("cargo-cache/debug/incremental");
+        for group in ["old", "recent"] {
+            fs::create_dir_all(base.join(group)).unwrap();
+            fs::write(base.join(group).join("artifact"), "abc").unwrap();
+        }
+        let now = SystemTime::now() + Duration::from_secs(8 * 86400);
+        fs::File::options()
+            .write(true)
+            .open(base.join("recent/artifact"))
+            .unwrap()
+            .set_modified(now)
+            .unwrap();
+        let mut usage = inspect(root).unwrap();
+        usage.limit_bytes = 3;
+        reclaim_at(root, &usage, 1, now).unwrap();
+        assert!(!base.join("old").exists());
+        assert_eq!(size(&base).unwrap(), 3);
+    }
+
     #[test]
     fn budget_and_pressure_only_remove_intermediates() {
         let tmp = tempfile::tempdir().unwrap();

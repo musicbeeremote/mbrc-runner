@@ -28,16 +28,23 @@ root. Cargo reuses intermediates across serialized jobs. Each job keeps a
 fresh source directory, Cargo target directory and managed outputs. Use
 separate worker roots for unrelated repositories or trust domains.
 
-With 0.5.0 at both ends, run `mbrc-runner cache @build` while idle for
+From v0.7.0, `mbrc-runner check @build` also reports `available_bytes` and
+`cargo_bytes` when the worker answers the optional usage query. Missing
+fields mean unavailable statistics. A missing cache reports zero bytes.
+
+With 0.5.0 or later at both ends, run `mbrc-runner cache @build` while idle for
 available disk bytes, logical Cargo cache size, the cleanup threshold and
 the build reserve. This command never requests deletion. Logical file lengths
 can differ from allocated disk space, especially for hard links.
 
-To free space immediately, run `mbrc-runner cache @build --clean` once the
+Preview the logical size with `mbrc-runner clean @build --dry-run`. The
+preview holds no reservation. To free space, run `mbrc-runner clean @build`
+(also available as `mbrc-runner cache @build --clean`) once the
 builder is idle. This explicitly deletes all intermediates in the worker's
 `cargo-cache`, even below the configured limit. The next verification rebuilds
-them. The command returns `before` and `after` reports. Compare
-`available_bytes` to see the change in free space. A missing cache is harmless.
+them. The command returns `before` and `after` reports. The report separates
+`logical_bytes_removed` from `reclaimed_bytes`, the observed increase in
+free space, which can include unrelated disk activity. A missing cache is harmless.
 
 Only the paired build client can request cleanup on a verification worker.
 The worker uses the same exclusive lock as sync, fetch and verification.
@@ -51,16 +58,21 @@ rounding each file to 4 KiB and allowing another 4 KiB per entry. Sync reserves
 on Unix. The plugin profile checks the Windows reserve again before building.
 
 Verification checks `cargo-cache` under the worker lock. Above 8 GiB or
-when available space falls short, it removes incremental state for the debug, release
-and plugin profiles first, including target-specific builds. If necessary it clears
+when available space falls short, it first removes incremental groups
+unchanged for seven days, oldest directory first. It rechecks space after
+each removal before considering whole incremental directories in debug,
+release and plugin profiles, including target-specific builds. If necessary it clears
 the remaining Cargo intermediates. It checks free space again and refuses
 the transfer if the estimate still does not fit. Links inside the cache count
 as zero bytes and are never followed. A redirected `cargo-cache` root fails
 inspection. The worker does not prune external tool stores, job bundles,
 MusicBee data or snapshots to meet this threshold.
 
-Set `MBRC_CACHE_LIMIT_GIB` to a positive whole number in the worker
-environment and restart the listener to change the threshold. This is a
+Set `MBRC_CACHE_LIMIT_GIB` (default 8) and `MBRC_MIN_FREE_GIB` (default
+4 on Windows) to positive whole GiB in the builder environment and restart
+the builder. Use `MBRC_CACHE_LIMIT_GIB=unlimited` to disable the size
+threshold while keeping the free-space check. Protocol 6 represents this
+as the maximum unsigned 64-bit value. Invalid settings fail inspection. This is a
 pre-build check. A running build can exceed it. Allow headroom for the largest
 build and check the volume before a long test run.
 

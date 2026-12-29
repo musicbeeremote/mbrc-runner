@@ -137,8 +137,9 @@ a different trust domain.
 
 [Verify the Windows download](release.md) before running setup. Exit any
 foreground companion. For a tray installed by v0.5.0 or earlier, choose
-**Exit** from the tray menu before upgrading. Newer interactive installers
-can ask a compatible MusicBee Remote Runner Tray in the current session to exit.
+**Exit** from the tray menu before upgrading. The v0.6.0 installer asks before closing the tray. Interactive
+installers starting with v0.7.0 automatically request a graceful exit from the current session’s
+MusicBee Remote Runner Tray. Silent setup never requests an exit.
 Confirm the MusicBee prompt if shown. If the tray is busy, wait for the
 operation to finish, exit manually and select **Retry**.
 
@@ -430,6 +431,8 @@ without passwords, account names or paths. It describes the latest launch
 attempt. Use `mbrc-runner doctor` for live listener status. If Windows rejects
 a saved login the launcher removes that credential and prompts once for a
 replacement.
+
+See [tray updates and rollback](release.md#updating-an-installed-runner) for installed v0.7.0 and later.
 
 **Settings** closes the current companion before editing the profile. Cancel
 leaves it stopped and preserves the previous settings.

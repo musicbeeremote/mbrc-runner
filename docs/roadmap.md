@@ -5,6 +5,14 @@ a separate copy under a worker lock. The worker requires a pinned QUIC peer. Car
 across jobs in a private worker root. See the [worker guide](worker.md)
 for installation, cache isolation and revocation.
 
+## v0.7.0 maintenance
+
+[Runner updates](release.md#updating-an-installed-runner) use the signed
+release checksums. [Build cache management](worker.md#build-cache) covers
+disk reporting, limits, stale-first reclamation and manual cleanup.
+For release qualification, rehearse cancellation at UAC, a busy worker,
+tray restart, rollback and a subsequent clean start on a disposable VM.
+
 ## 1. Snapshot transfer
 
 Local staging checks the requested base. QUIC sync checks each path against

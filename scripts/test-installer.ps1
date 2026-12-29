@@ -57,7 +57,8 @@ foreach ($program in $tray,"$root\mbrc-tray-agent.exe") {
 }
 & powershell.exe -STA -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$root\scripts\tray-dialog.ps1" Test
 if ($LASTEXITCODE) { throw 'Tray settings dialog test failed' }
-foreach ($path in 'scripts\tray-dialog.ps1', 'profiles\plugin.ps1', 'scripts\setup.ps1', 'scripts\start-desktop.ps1', 'scripts\desktop-action.ps1', 'scripts\register-quic.ps1', 'scripts\initialize-roles.ps1', 'scripts\install-plugin.ps1', 'docs\isolation.md', 'docs\setup.md') {
+[void][scriptblock]::Create((Get-Content "$root\scripts\update-runner.ps1" -Raw))
+foreach ($path in 'scripts\update-runner.ps1', 'scripts\tray-dialog.ps1', 'profiles\plugin.ps1', 'scripts\setup.ps1', 'scripts\start-desktop.ps1', 'scripts\desktop-action.ps1', 'scripts\register-quic.ps1', 'scripts\initialize-roles.ps1', 'scripts\install-plugin.ps1', 'docs\isolation.md', 'docs\setup.md') {
     if ((Get-FileHash "$root\$path").Hash -ne (Get-FileHash $path).Hash) { throw "File mismatch $path" }
 }
 foreach ($file in Get-ChildItem "$root\scripts\*.ps1","$root\profiles\*.ps1") {

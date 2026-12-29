@@ -122,3 +122,43 @@ Keep unused private keys offline. CI checks the signature against the selected
 public key and fails on a mismatched secret. Communicate the new signer before
 publishing. Replenish a retired slot with a fresh offline key in a separate
 review and distribute the new public key independently before relying on it.
+
+## Updating an installed runner
+
+Start with a manually verified v0.7.0 or later installation. Finish any
+build or deployment first. Update each machine separately. No paired
+client can request installation.
+
+On Linux, use the regular account with curl and the prerequisites for
+the Linux installer. Run `mbrc-runner update --check` for JSON without
+installation. Run `mbrc-runner update` to replace the executable in
+`~/.local/bin` and install the matching versioned skill. The installer
+checks the archive, checksum list and signature against GitHub attestations.
+It retains a backup in `~/.local/state/mbrc-runner`. After a successful
+self-update, `mbrc-runner update --rollback` fetches and verifies the
+recorded previous version again.
+
+On Windows, use the standard Program Files installation with the tray,
+system curl and an authenticated GitHub CLI in Program Files. Start the
+tray as the regular desktop user. **Startup update checks** enables or
+disables a best-effort notification at startup. **Check for updates**
+checks immediately. Approving an update closes the companion and can
+prompt to stop the player. The limited account sends only a request code.
+The launcher asks the desktop user before starting verification. The
+updater checks GitHub provenance against the release tag, commit and CI
+workflow. Confirm the displayed version and approve UAC. The elevated
+step downloads again into a fresh Program Files directory, verifies the
+signature and exact approved digest and runs interactive setup. Keep the
+tray component selected and skip first-time configuration. The regular
+updater attempts to reopen the tray on completion or cancellation.
+
+**Roll back runner** uses the previous version recorded in Program Files
+by setup. Both platforms require network access, a strictly older recorded
+version and a release signed by the active key pinned in the installed
+binary. The signed version comes from the Minisign trusted comment on
+SHA256SUMS. A stale release older than the installed version fails normal
+discovery. A replay of the current release can hide a newer release.
+Key rotation or a missing rollback record requires manual verification.
+Rollback changes runner code only. Check version, pairing and readiness
+afterwards. If setup is interrupted, verify and rerun the desired installer
+before resuming work. Older versions can lack the update menu.

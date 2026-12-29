@@ -13,7 +13,16 @@ For a VM with a media library, [separate the broker, builder and test desktop](d
 
 [Set up the desktop companion](docs/setup.md#guided-windows-setup) to control the portable test player and deploy reviewed builds.
 
-## What's new in v0.6.0
+## What's new in v0.7.0
+
+- [Verify runner updates](docs/release.md#updating-an-installed-runner) from
+  the Windows tray or run `mbrc-runner update --check` on Linux.
+- Inspect disk usage with `mbrc-runner check @build`. Preview a full
+  [Cargo cache cleanup](docs/worker.md#build-cache) with
+  `mbrc-runner clean @build --dry-run`. Workers now prefer stale
+  incremental builds when space runs low.
+
+## Added in v0.6.0
 
 - [Compare plugin versions](docs/setup.md#compare-plugin-versions) using a
   signed production release, your development build or a plugin-free baseline.

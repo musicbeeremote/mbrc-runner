@@ -183,6 +183,9 @@ impl Tray {
             (8, "Revoke Linux client…"),
             (0, ""),
             (9, "View log…"),
+            (13, "Check for updates…"),
+            (14, "Roll back runner…"),
+            (15, "Startup update checks…"),
             (10, "Settings…"),
             (11, "Exit"),
         ];

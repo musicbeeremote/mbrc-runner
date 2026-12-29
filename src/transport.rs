@@ -404,7 +404,7 @@ pub fn probe(alias: &str) -> Result<Status> {
     Ok(status)
 }
 
-pub fn cache_status(alias: &str) -> Result<()> {
+fn usage(alias: &str) -> Result<cache::Usage> {
     let endpoint = crate::client::Role::Build.resolve(alias)?;
     let usage: cache::Usage = exchange(endpoint, |mut input, mut output| {
         send(
@@ -417,7 +417,19 @@ pub fn cache_status(alias: &str) -> Result<()> {
         drop(output);
         receive(&mut input)
     })?;
-    println!("{}", serde_json::to_string_pretty(&usage)?);
+    Ok(usage)
+}
+pub fn cache_status(alias: &str) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(&usage(alias)?)?);
+    Ok(())
+}
+
+pub fn preview_clean(alias: &str) -> Result<()> {
+    let before = usage(alias)?;
+    println!(
+        "{}",
+        serde_json::json!({"dry_run":true,"logical_bytes_to_remove":before.cargo_bytes,"before":before})
+    );
     Ok(())
 }
 
@@ -434,12 +446,23 @@ pub fn clean_cache(alias: &str) -> Result<()> {
         drop(output);
         receive(&mut input)
     })?;
-    println!("{}", serde_json::to_string_pretty(&report)?);
+    println!(
+        "{}",
+        serde_json::json!({"before":report.before,"after":report.after,"dry_run":false,
+        "reclaimed_bytes":report.after.available_bytes.saturating_sub(report.before.available_bytes),
+        "logical_bytes_removed":report.before.cargo_bytes.saturating_sub(report.after.cargo_bytes)})
+    );
     Ok(())
 }
 
 pub fn check(alias: &str) -> Result<()> {
-    println!("{}", serde_json::to_string_pretty(&probe(alias)?)?);
+    let status = probe(alias)?;
+    let mut data = serde_json::to_value(&status)?;
+    if let Ok(usage) = usage(alias) {
+        data["available_bytes"] = usage.available_bytes.into();
+        data["cargo_bytes"] = usage.cargo_bytes.into();
+    }
+    println!("{}", serde_json::to_string_pretty(&data)?);
     Ok(())
 }
 
