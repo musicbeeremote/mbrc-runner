@@ -953,6 +953,37 @@ fn desktop_rejects_build_clients_and_worker_requests() {
     assert!(!request(&builder, "1").status.success());
     assert!(!request(&client, "--import").status.success());
     assert_eq!(root.path().join("TestData").read_dir().unwrap().count(), 3);
+    let clean = |identity: &Path, id: &str, flag: &str| {
+        Command::new(runner)
+            .env("MBRC_DESKTOP_IDENTITY", identity)
+            .args(["desktop", &addr, "clean-tracks", id, flag])
+            .output()
+            .unwrap()
+    };
+    let id = matrix["batch"].as_str().unwrap();
+    assert!(!clean(&builder, id, "--apply").status.success());
+    assert!(!clean(&client, "../TestData", "--apply").status.success());
+    assert!(!clean(&client, id, "--all").status.success());
+    let preview = clean(&client, id, "--dry-run");
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let preview: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(preview["count"], 8);
+    assert_eq!(tracks.read_dir().unwrap().count(), 8);
+    let applied = clean(&client, id, "--apply");
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    assert!(!tracks.exists());
+    assert!(batch.exists());
+    assert_eq!(root.path().join("TestData").read_dir().unwrap().count(), 2);
+    assert!(!clean(&client, id, "--apply").status.success());
 }
 
 #[test]

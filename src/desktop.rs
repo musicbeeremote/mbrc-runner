@@ -18,6 +18,10 @@ use std::{
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
+    CleanTracks {
+        batch: String,
+        apply: bool,
+    },
     Tracks {
         options: crate::tracks::Options,
     },
@@ -41,6 +45,7 @@ enum Request {
 impl Request {
     fn name(&self) -> &'static str {
         match self {
+            Self::CleanTracks { .. } => "clean-tracks",
             Self::Tracks { .. } => "test-tracks",
             Self::Status {} => "status",
             Self::Metrics {} => "metrics",
@@ -65,6 +70,15 @@ pub struct Reply {
 fn perform(destination: &str, args: &[OsString]) -> Result<Reply> {
     let endpoint = crate::client::Role::Desktop.resolve(destination)?;
     let (request, bundle) = match args {
+        [op, batch, mode] if op == "clean-tracks" && (mode == "--dry-run" || mode == "--apply") => {
+            (
+                Request::CleanTracks {
+                    batch: batch.to_str().ok_or("invalid batch")?.into(),
+                    apply: mode == "--apply",
+                },
+                None,
+            )
+        }
         [op, rest @ ..] if op == "test-tracks" => (
             Request::Tracks {
                 options: crate::tracks::Options::parse(rest)?,
@@ -136,7 +150,7 @@ pub fn client(destination: &str, args: &[OsString]) -> Result<()> {
     let reply = perform(destination, args)?;
     if args
         .first()
-        .is_some_and(|op| op == "plugin" || op == "test-tracks")
+        .is_some_and(|op| op == "plugin" || op == "test-tracks" || op == "clean-tracks")
     {
         println!(
             "{}",
@@ -191,6 +205,11 @@ fn execute(root: &Path, mut input: impl Read) -> Result<String> {
         .write(true)
         .open(root.join(".mbrc-desktop.lock"))?;
     lock.try_lock().map_err(|_| "desktop busy")?;
+    if let Request::CleanTracks { batch, apply } = &request {
+        return crate::tracks::cleanup::clean(root, batch, *apply, || {
+            Ok(run_player(root, "status", "api", staging.path(), None)? == "stopped")
+        });
+    }
     if let Request::Tracks { options } = &request {
         options.validate()?;
         if options.import

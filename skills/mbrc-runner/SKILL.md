@@ -38,6 +38,12 @@ returned batch as an album filter. For the preset use each album from
 and stop. A delayed import may still complete. Never retry automatically
 or change the library configuration.
 
+For authorized cleanup of a known batch, preview
+`mbrc-runner desktop @desktop clean-tracks <batch> --dry-run`.
+Check the exact batch and file count. Only use `--apply` with explicit
+deletion permission. The monitored player must be stopped first.
+Never bypass a mismatch or remove library database entries.
+
 ## Verify a plugin commit
 
 From the plugin repository, confirm the requested revision. Inspect the worktree
