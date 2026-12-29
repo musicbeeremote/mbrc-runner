@@ -906,6 +906,26 @@ fn desktop_rejects_build_clients_and_worker_requests() {
     assert_eq!(batch.read_dir().unwrap().count(), 2);
     let bytes = fs::read(batch.join("MBRC Synthetic 01 - Silence 6s.wav")).unwrap();
     assert!(bytes.windows(9).any(|s| s == b"Synth Pop"));
+    let mp3 = Command::new(runner)
+        .env("HOME", dir.path())
+        .args(["desktop", "@desktop", "test-tracks", "1", "--format", "mp3"])
+        .output()
+        .unwrap();
+    assert!(
+        mp3.status.success(),
+        "{}",
+        String::from_utf8_lossy(&mp3.stderr)
+    );
+    let tagged: Value = serde_json::from_slice(&mp3.stdout).unwrap();
+    assert_eq!(tagged["format"], "mp3");
+    assert_eq!(report["format"], "wav");
+    assert!(
+        root.path()
+            .join("TestData")
+            .join(tagged["batch"].as_str().unwrap())
+            .join("MBRC Synthetic 01 - Silence 6s.mp3")
+            .is_file()
+    );
     let request = |identity: &Path, flag: &str| {
         Command::new(runner)
             .env("MBRC_DESKTOP_IDENTITY", identity)
@@ -915,7 +935,7 @@ fn desktop_rejects_build_clients_and_worker_requests() {
     };
     assert!(!request(&builder, "1").status.success());
     assert!(!request(&client, "--import").status.success());
-    assert_eq!(root.path().join("TestData").read_dir().unwrap().count(), 1);
+    assert_eq!(root.path().join("TestData").read_dir().unwrap().count(), 2);
 }
 
 #[test]
