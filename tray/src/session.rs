@@ -52,6 +52,19 @@ fn script(action: &str) -> Result<bool> {
     Ok(true)
 }
 
+fn available() -> Result<Option<String>> {
+    let output = Command::new(installed("mbrc-runner.exe")?)
+        .args(["update", "--check"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()?;
+    if !output.status.success() {
+        return Err("Unable to verify the latest runner release.".into());
+    }
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    Ok((report["update_available"] == true)
+        .then(|| report["latest"].as_str().unwrap_or_default().to_owned()))
+}
+
 pub fn run(agent: bool) -> Result<u8> {
     let args: Vec<_> = env::args().skip(1).collect();
     if args == ["--version"] {
@@ -86,6 +99,15 @@ pub fn run(agent: bool) -> Result<u8> {
             && let Err(e) = tray.action(7)
         {
             native::alert(&e.to_string());
+        }
+        if tray.private.join("check-updates").is_file() {
+            std::thread::spawn(|| {
+                if let Ok(Some(version)) = available() {
+                    native::alert(&format!(
+                        "Runner {version} is available. Choose Check for updates in the tray menu."
+                    ));
+                }
+            });
         }
         return ui::run(tray);
     }
@@ -139,6 +161,17 @@ pub fn run(agent: bool) -> Result<u8> {
         let settings = Settings::parse(&fs::read(&path)?)?;
         match native::launch(&settings,&progress)? {
             code if code == u32::from(RECONFIGURE) => setup = true,
+            code @ (13 | 14) => {
+                setup=false;
+                let operation=if code==14 {"roll back"}else{"update"};
+                if native::confirm(&format!("Verify an installer to {operation} MusicBee Remote Runner?")) {
+                    let mut cmd=Command::new(native::powershell()?);
+                    cmd.args(["-NoProfile","-ExecutionPolicy","Bypass","-File"]).arg(installed("scripts/update-runner.ps1")?);
+                    if code==14 {cmd.arg("-Rollback");}
+                    cmd.spawn()?;
+                    return Ok(0);
+                }
+            }
             0 => return Ok(0),
             code => return Err(format!("Desktop companion exited with code {code}. Check the limited account and desktop log.").into()),
         }
@@ -353,7 +386,31 @@ impl Companion {
             9 => {
                 script("Log")?;
             }
-            10 | 11 => {
+            15 => {
+                let marker = self.private.join("check-updates");
+                if native::confirm(
+                    "Check for runner updates at tray startup? Choose No to disable.",
+                ) {
+                    fs::write(marker, [])?;
+                } else if marker.try_exists()? {
+                    fs::remove_file(marker)?;
+                }
+            }
+            10 | 11 | 13 | 14 => {
+                if id == 13 {
+                    let Some(version) = available()? else {
+                        native::alert("Runner is up to date.");
+                        return Ok(None);
+                    };
+                    if !native::confirm(&format!("Exit the tray to update to {version}?")) {
+                        return Ok(None);
+                    }
+                }
+                if id == 14
+                    && !native::confirm("Exit the tray to restore the previous runner release?")
+                {
+                    return Ok(None);
+                }
                 match self.player("status") {
                     Ok(state) if state == "stopped" => (),
                     Ok(_) if native::confirm("Close the test MusicBee and exit the companion?") => {
@@ -370,7 +427,7 @@ impl Companion {
                     native::library(&self.settings, true)?;
                     self.mapped = false;
                 }
-                return Ok(Some(if id == 10 { RECONFIGURE } else { 0 }));
+                return Ok(Some(if id == 11 { 0 } else { id as u8 }));
             }
             _ => return Err("Unknown desktop operation".into()),
         }

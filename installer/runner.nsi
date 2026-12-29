@@ -68,15 +68,11 @@ Function .onGUIEnd
   Call ResumeWorkers
 FunctionEnd
 
-Function OfferTrayExit
+Function RequestTrayExit
   IfSilent done
   IfFileExists "$INSTDIR\mbrc-tray.exe" 0 done
   FindWindow $0 "MBRCTrayWindow" "MusicBee Remote Runner Tray"
-  ${If} $0 == 0
-    FindWindow $0 "MBRCTrayWindow" "MBRC Desktop"
-  ${EndIf}
   StrCmp $0 0 done
-  MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Ask MusicBee Remote Runner Tray to exit for this upgrade? Confirm any MusicBee prompt. On v0.5.0 or earlier, choose Exit from the tray menu manually." IDNO done
   SendMessage $0 0x0010 0 0 /TIMEOUT=2000
   StrCpy $1 60
   wait_tray:
@@ -137,7 +133,7 @@ FunctionEnd
 
 Section "Runner"
   SectionIn RO
-  Call OfferTrayExit
+  Call RequestTrayExit
   !insertmacro CheckIdle "mbrc-tray.exe"
   !insertmacro CheckIdle "mbrc-tray-agent.exe"
   Call OfferPause
@@ -174,6 +170,13 @@ Section "Runner"
   File "${SOURCE}\docs\isolation.md"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  ReadRegStr $0 HKLM "${UNINSTALL}" "DisplayVersion"
+  ${If} $0 != ""
+  ${AndIf} $0 != "${VERSION}"
+    FileOpen $1 "$INSTDIR\previous-version" w
+    FileWrite $1 "$0"
+    FileClose $1
+  ${EndIf}
   WriteRegStr HKLM "${UNINSTALL}" "DisplayName" "${NAME}"
   WriteRegStr HKLM "${UNINSTALL}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINSTALL}" "Publisher" "MusicBee Remote"
@@ -191,6 +194,7 @@ Section "Runner tray" Tray
   File "${SOURCE}\mbrc-tray.exe"
   File "${SOURCE}\mbrc-tray-agent.exe"
   SetOutPath "$INSTDIR\scripts"
+  File "${SOURCE}\scripts\update-runner.ps1"
   File "${SOURCE}\scripts\tray-dialog.ps1"
   SetOutPath "$INSTDIR"
   Delete "$SMPROGRAMS\MBRC Desktop\MBRC Desktop.lnk"
@@ -244,6 +248,8 @@ Section "Uninstall"
   Delete "$INSTDIR\mbrc-desktop.exe"
   Delete "$INSTDIR\mbrc-worker.exe"
   Delete "$INSTDIR\mbrc-tray-agent.exe"
+  Delete "$INSTDIR\previous-version"
+  Delete "$INSTDIR\scripts\update-runner.ps1"
   Delete "$INSTDIR\scripts\tray-dialog.ps1"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MBRC Desktop"
   SetRegView 64

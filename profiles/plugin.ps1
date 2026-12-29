@@ -28,7 +28,12 @@ switch ($Stage) {
         if (-not $drive.IsReady) { throw 'Worker disk information unavailable' }
         $free = $drive.AvailableFreeSpace
         Write-Host "Available bytes on worker volume $free"
-        if ($free -lt 4GB) { throw 'Less than 4 GiB available for verification' }
+        $reserve = 4GB
+        if ($null -ne $env:MBRC_MIN_FREE_GIB) {
+            if ($env:MBRC_MIN_FREE_GIB -notmatch '^[0-9]+$' -or [decimal]$env:MBRC_MIN_FREE_GIB -lt 1 -or [decimal]$env:MBRC_MIN_FREE_GIB -gt 17179869183) { throw 'Invalid MBRC_MIN_FREE_GIB' }
+            $reserve = [decimal]$env:MBRC_MIN_FREE_GIB * 1GB
+        }
+        if ($free -lt $reserve) { throw "Verification has $free available bytes and requires $reserve bytes" }
         foreach ($tool in 'cargo', 'rustup', 'dotnet', 'git', 'fnm') {
             if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing tool $tool" }
         }

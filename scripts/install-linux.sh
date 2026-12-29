@@ -47,6 +47,9 @@ commit=$(gh api "repos/$repo/commits/$tag" --jq .sha)
 printf 'Verifying %s at %s\n' "$tag" "$commit"
 gh release download "$tag" --repo "$repo" -p "$asset" -p SHA256SUMS -p SHA256SUMS.minisig
 minisign -Vm SHA256SUMS -x SHA256SUMS.minisig -p "$pub"
+if [[ -n "${MBRC_EXPECTED_SUMS:-}" ]]; then
+  cmp -s -- "$MBRC_EXPECTED_SUMS" SHA256SUMS || fail 'Release changed during update.'
+fi
 grep -Fxq -- "$(sha256sum "$asset")" SHA256SUMS || fail 'Archive digest mismatch.'
 for file in "$asset" SHA256SUMS SHA256SUMS.minisig; do
   gh attestation verify "$file" --repo "$repo" --signer-workflow "$repo/.github/workflows/ci.yml" \

@@ -11,6 +11,7 @@ mod release;
 mod stage;
 mod tracks;
 mod transport;
+mod update;
 mod verify;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -19,7 +20,7 @@ use std::io;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-const USAGE: &str = "mbrc-runner setup\nmbrc-runner doctor\nmbrc-runner pair <identity> client|server\nmbrc-runner cache <destination> [--clean]\nmbrc-runner check <destination>\nmbrc-runner plan <repository> [target] [--from <base>]\nmbrc-runner stage <repository> <store> [target] [--from <base>]\nmbrc-runner sync <repository> <destination> [target]\nmbrc-runner verify <repository> <destination> [target]\nmbrc-runner fetch <report.json> <destination> <output-parent>\nmbrc-runner cancel <destination> <job-id>\nmbrc-runner worker <root> [--profile <absolute-path>]\nmbrc-runner quic-init <identity> server|client\nmbrc-runner quic-enroll <identity> <peer-certificate> <sha256>\nmbrc-runner quic-revoke <identity>\nmbrc-runner quic-broker <ip:port> <server-identity> <loopback:port> <client-identity>\nmbrc-runner quic-listen <ip:port> <identity> <root> [--profile <absolute-path>]\nmbrc-runner test-tracks <portable-root> [count]\nmbrc-runner cycles <destination> <count>\nmbrc-runner monitor <destination> [samples] [interval-seconds]\nmbrc-runner desktop <destination> status|start|stop|restart\nmbrc-runner plugin fetch <vX.Y.Z>\nmbrc-runner desktop <destination> plugin archive|restore|status\nmbrc-runner desktop <destination> plugin install <vX.Y.Z>\nmbrc-runner desktop <destination> plugin select <vX.Y.Z>\nmbrc-runner desktop <destination> deploy <report.json> <bundle>\nmbrc-runner quic-desktop <ip:port> <identity> <portable-root>\ndestination = quic://ip:port, @build or @desktop";
+const USAGE: &str = "mbrc-runner setup\nmbrc-runner update [--check|--rollback]\nmbrc-runner doctor\nmbrc-runner pair <identity> client|server\nmbrc-runner clean <destination> [--dry-run]\nmbrc-runner cache <destination> [--clean]\nmbrc-runner check <destination>\nmbrc-runner plan <repository> [target] [--from <base>]\nmbrc-runner stage <repository> <store> [target] [--from <base>]\nmbrc-runner sync <repository> <destination> [target]\nmbrc-runner verify <repository> <destination> [target]\nmbrc-runner fetch <report.json> <destination> <output-parent>\nmbrc-runner cancel <destination> <job-id>\nmbrc-runner worker <root> [--profile <absolute-path>]\nmbrc-runner quic-init <identity> server|client\nmbrc-runner quic-enroll <identity> <peer-certificate> <sha256>\nmbrc-runner quic-revoke <identity>\nmbrc-runner quic-broker <ip:port> <server-identity> <loopback:port> <client-identity>\nmbrc-runner quic-listen <ip:port> <identity> <root> [--profile <absolute-path>]\nmbrc-runner test-tracks <portable-root> [count]\nmbrc-runner cycles <destination> <count>\nmbrc-runner monitor <destination> [samples] [interval-seconds]\nmbrc-runner desktop <destination> status|start|stop|restart\nmbrc-runner plugin fetch <vX.Y.Z>\nmbrc-runner desktop <destination> plugin archive|restore|status\nmbrc-runner desktop <destination> plugin install <vX.Y.Z>\nmbrc-runner desktop <destination> plugin select <vX.Y.Z>\nmbrc-runner desktop <destination> deploy <report.json> <bundle>\nmbrc-runner quic-desktop <ip:port> <identity> <portable-root>\ndestination = quic://ip:port, @build or @desktop";
 
 #[derive(Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -122,6 +123,17 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
         println!("{}", path.display());
         return Ok(());
     }
+    if args == ["update", "--check"] {
+        return update::check().map_err(|e| e.to_string());
+    }
+    #[cfg(unix)]
+    if args == ["update"] || args == ["update", "--rollback"] {
+        return update::install(args.len() == 2).map_err(|e| e.to_string());
+    }
+    #[cfg(windows)]
+    if args == ["update", "--stage"] || args == ["update", "--stage", "--rollback"] {
+        return update::stage(args.len() == 3).map_err(|e| e.to_string());
+    }
     if args == ["setup"] {
         return client::setup().map_err(|e| e.to_string());
     }
@@ -131,6 +143,15 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
     let [cmd, repo, rest @ ..] = args else {
         return Err(USAGE.into());
     };
+    if cmd == "clean" {
+        let destination = repo.to_str().ok_or(USAGE)?;
+        return match rest {
+            [] => transport::clean_cache(destination),
+            [flag] if flag == "--dry-run" => transport::preview_clean(destination),
+            _ => return Err(USAGE.into()),
+        }
+        .map_err(|e| e.to_string());
+    }
     if cmd == "cache" {
         let destination = repo.to_str().ok_or(USAGE)?;
         return match rest {
