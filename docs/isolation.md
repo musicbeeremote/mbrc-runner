@@ -124,16 +124,44 @@ builder is unavailable.
 
 ## Disposable tracks
 
-As the test desktop account set `$portable` to the local portable folder
-containing MusicBee.exe. Generate a fresh batch for each test run.
+Use a disposable local MusicBee database with the NAS disconnected.
+The runner cannot tell which database is open. Do not monitor all of
+`TestData`. The unmonitored directory holds batches awaiting manual import.
 
-```powershell
-& "$install\mbrc-runner.exe" test-tracks $portable
+For automatic import, create `TestData\AutoImport` under the portable root
+as the test desktop account. In MusicBee library preferences, monitor
+that folder recursively for new files and add them to the music library
+automatically. Disable file reorganization for this test. Start MusicBee
+with the v6 plugin and permit local library browsing. Keep the companion
+disconnected from network drives. The runner checks for mapped network
+drives, which cannot detect every UNC connection.
+
+From the paired client with v0.7.0 on both machines, choose one command.
+
+```sh
+mbrc-runner test-tracks @desktop 3 --genre "Synth Pop"
+mbrc-runner desktop @desktop test-tracks 3 --genre "Synth Pop" --import
 ```
 
-Import the printed batch under `TestData` into the disposable database.
-The script creates six silent WAV files by default. It never cleans an
-existing batch. Keep destructive operations limited to these files.
+The first command only generates files. The second publishes the finished
+batch to the monitored directory and waits about 45 seconds for the
+loopback library API to confirm the unique album, every title and the
+requested genre. It returns JSON with `batch`, `count`, `genre` and
+`imported`. If confirmation fails, inspect the named batch and library
+before retrying. MusicBee may still finish importing. Each retry creates
+another batch. Remote creation stops at 16 retained batches across both
+directories. Review old batches locally. The runner never deletes them.
+
+For local generation without import, set `$portable` to the portable
+folder containing MusicBee.exe and run as the test desktop account.
+
+```powershell
+& "$install\mbrc-runner.exe" test-tracks $portable 3 --genre "Synth Pop"
+```
+
+Import the printed batch manually if needed. The count defaults to six
+silent WAV files and accepts 1–50. The optional genre is a single value
+up to 128 UTF-8 bytes. Keep destructive operations limited to these files.
 
 ## Update an existing portable test plugin (unreleased)
 

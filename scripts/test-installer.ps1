@@ -46,6 +46,11 @@ foreach ($binary in $roles.Keys) {
         if ($blocked.ExitCode -ne 32) { throw "Expected busy installer for $binary" }
     } finally { $lock.Dispose() }
 }
+if (Test-Path "$root\previous-version") { throw 'Unexpected rollback on first install' }
+Set-ItemProperty $registry -Name DisplayVersion -Value '0.6.0'
+$upgrade = Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru
+if ($upgrade.ExitCode -ne 0 -or (Get-Content "$root\previous-version" -Raw) -ne '0.6.0') { throw 'Rollback receipt missing' }
+if ((Get-ItemProperty $registry).DisplayVersion -ne $version.Split(' ')[1]) { throw 'Upgrade version mismatch' }
 $tray = Join-Path $root 'mbrc-tray.exe'
 $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'MusicBee Remote Runner\MusicBee Remote Runner Tray.lnk'
 $diagnostics = Join-Path (Split-Path $shortcut) 'Tray diagnostics.lnk'
@@ -72,6 +77,7 @@ if ($env:GITHUB_ACTIONS -eq 'true' -and $env:MBRC_TEST_ROLES -eq 'github-hosted'
 Set-Content "$root\profiles\tools.txt" 'synthetic'
 $process = Start-Process "$root\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
 if ($process.ExitCode -ne 0 -or (Test-Path $registry) -or (Test-Path "$root\mbrc-runner.exe")) { throw 'Uninstall failed' }
+if ((Test-Path "$root\previous-version") -or (Test-Path "$root\scripts\update-runner.ps1")) { throw 'Updater uninstall failed' }
 if ((Test-Path $tray) -or (Test-Path $shortcut) -or (Test-Path $diagnostics)) { throw 'Tray uninstall failed' }
 if ((Get-Content "$root\profiles\tools.txt") -ne 'synthetic') { throw 'Operator settings removed' }
 foreach ($binary in $roles.Keys) {

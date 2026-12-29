@@ -879,6 +879,43 @@ fn desktop_rejects_build_clients_and_worker_requests() {
     assert!(!root.path().join(".mbrc-desktop.lock").exists());
     assert!(!status(&client).status.success());
     assert!(root.path().join(".mbrc-desktop.lock").is_file());
+    let config = dir.path().join(".config/mbrc-runner");
+    let saved = config.join("client");
+    fs::create_dir_all(&saved).unwrap();
+    for file in ["identity.der", "identity.key", "peer.der"] {
+        fs::copy(client.join(file), saved.join(file)).unwrap();
+    }
+    fs::write(config.join("desktop.env"),format!("export MBRC_DESKTOP_IDENTITY=\"$HOME/.config/mbrc-runner/client\"\nexport MBRC_DESKTOP_DESTINATION=\"{addr}\"\n")).unwrap();
+    let result = Command::new(runner)
+        .env("HOME", dir.path())
+        .args(["test-tracks", "@desktop", "2", "--genre", "Synth Pop"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["imported"], false);
+    assert_eq!(report["count"], 2);
+    let batch = root
+        .path()
+        .join("TestData")
+        .join(report["batch"].as_str().unwrap());
+    assert_eq!(batch.read_dir().unwrap().count(), 2);
+    let bytes = fs::read(batch.join("MBRC Synthetic 01 - Silence 6s.wav")).unwrap();
+    assert!(bytes.windows(9).any(|s| s == b"Synth Pop"));
+    let request = |identity: &Path, flag: &str| {
+        Command::new(runner)
+            .env("MBRC_DESKTOP_IDENTITY", identity)
+            .args(["desktop", &addr, "test-tracks", flag])
+            .output()
+            .unwrap()
+    };
+    assert!(!request(&builder, "1").status.success());
+    assert!(!request(&client, "--import").status.success());
+    assert_eq!(root.path().join("TestData").read_dir().unwrap().count(), 1);
 }
 
 #[test]

@@ -21,6 +21,8 @@ For a VM with a media library, [separate the broker, builder and test desktop](d
   [Cargo cache cleanup](docs/worker.md#build-cache) with
   `mbrc-runner clean @build --dry-run`. Workers now prefer stale
   incremental builds when space runs low.
+- [Generate disposable tracks](docs/isolation.md#disposable-tracks) on the
+  paired desktop with custom genres and optional monitored-folder import.
 
 ## Added in v0.6.0
 

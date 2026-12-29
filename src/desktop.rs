@@ -18,6 +18,9 @@ use std::{
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
+    Tracks {
+        options: crate::tracks::Options,
+    },
     Status {},
     Metrics {},
     Start {},
@@ -38,6 +41,7 @@ enum Request {
 impl Request {
     fn name(&self) -> &'static str {
         match self {
+            Self::Tracks { .. } => "test-tracks",
             Self::Status {} => "status",
             Self::Metrics {} => "metrics",
             Self::Start {} => "start",
@@ -61,6 +65,12 @@ pub struct Reply {
 fn perform(destination: &str, args: &[OsString]) -> Result<Reply> {
     let endpoint = crate::client::Role::Desktop.resolve(destination)?;
     let (request, bundle) = match args {
+        [op, rest @ ..] if op == "test-tracks" => (
+            Request::Tracks {
+                options: crate::tracks::Options::parse(rest)?,
+            },
+            None,
+        ),
         [op] if op == "metrics" => (Request::Metrics {}, None),
         [op] if op == "status" => (Request::Status {}, None),
         [op] if op == "start" => (Request::Start {}, None),
@@ -124,7 +134,10 @@ pub fn status(destination: &str) -> Result<Reply> {
 
 pub fn client(destination: &str, args: &[OsString]) -> Result<()> {
     let reply = perform(destination, args)?;
-    if args.first().is_some_and(|op| op == "plugin") {
+    if args
+        .first()
+        .is_some_and(|op| op == "plugin" || op == "test-tracks")
+    {
         println!(
             "{}",
             serde_json::from_str::<serde_json::Value>(&reply.message)?
@@ -178,6 +191,28 @@ fn execute(root: &Path, mut input: impl Read) -> Result<String> {
         .write(true)
         .open(root.join(".mbrc-desktop.lock"))?;
     lock.try_lock().map_err(|_| "desktop busy")?;
+    if let Request::Tracks { options } = &request {
+        options.validate()?;
+        if options.import
+            && (plugin::State::load(root)?.mode() != "api"
+                || run_player(root, "checktracks", "api", staging.path(), None)? != "ready")
+        {
+            return Err("import requires a running v6 player".into());
+        }
+        let batch = crate::tracks::create(root, options, true)?;
+        let album = batch
+            .file_name()
+            .unwrap()
+            .to_str()
+            .ok_or("invalid batch name")?;
+        if options.import {
+            let reply = run_player(root, "waittracks", "api", &batch, None);
+            if !reply.is_ok_and(|text| crate::tracks::confirmed(&text, album, options)) {
+                return Err(format!("batch {album} created, import or genre not confirmed. Check the monitored folder before retrying").into());
+            }
+        }
+        return Ok(serde_json::json!({"batch":album,"count":options.count,"genre":options.genre,"imported":options.import}).to_string());
+    }
     if matches!(request, Request::Stop {}) {
         return run_player(root, "stop", "api", staging.path(), None);
     }
@@ -255,6 +290,9 @@ fn run_player(
         .arg(action)
         .arg("-Mode")
         .arg(mode);
+    if action == "waittracks" {
+        command.arg("-Bundle").arg(staging);
+    }
     if let Some(pin) = pin {
         command
             .arg("-Bundle")
@@ -295,6 +333,7 @@ mod tests {
     #[test]
     fn rejects_commands_paths_and_build_operations() {
         for value in [
+            r#"{"action":"tracks","options":{"count":1,"import":false,"path":"other"}}"#,
             r#"{"action":"shell"}"#,
             r#"{"action":"start","path":"other"}"#,
             r#"{"version":4,"check":true}"#,
