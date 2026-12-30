@@ -128,15 +128,18 @@ Use a disposable local MusicBee database with the NAS disconnected.
 The runner cannot tell which database is open. Do not monitor all of
 `TestData`. The unmonitored directory holds batches awaiting manual import.
 
-For automatic import, create `TestData\AutoImport` under the portable root
-as the test desktop account. In MusicBee library preferences, monitor
-that folder recursively for new files and add them to the music library
+For automatic import, open the disposable TestLibrary and prepare
+`TestData\TestLibrary\Media` under the portable root as the test desktop
+account. New imports require this directory. Earlier `TestData\AutoImport`
+batches still count toward the limit and support cleanup. In MusicBee
+library preferences, monitor only the Media folder recursively for new
+files and add them to the music library
 automatically. Disable file reorganization for this test. Start MusicBee
 with the v6 plugin and permit local library browsing. Keep the companion
 disconnected from network drives. The runner checks for mapped network
 drives, which cannot detect every UNC connection.
 
-From the paired client with v0.7.0 on both machines, choose one command.
+From the paired client with matching updated runners on both machines, choose one command.
 
 ```sh
 mbrc-runner test-tracks @desktop 3 --genre "Synth Pop"

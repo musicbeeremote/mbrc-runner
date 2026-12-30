@@ -50,19 +50,21 @@ pub fn clean(
         return Err("batch receipt mismatch".into());
     }
     options.validate()?;
-    let watched = data.join("AutoImport");
-    if present(&watched)? {
-        check(&watched, true)?;
+    let watched = super::monitored_media(&data)?;
+    let legacy = data.join("AutoImport");
+    let mut parent = None;
+    for folder in [&data, &watched, &legacy] {
+        if present(folder)? {
+            check(folder, true)?;
+            if present(&folder.join(batch))? {
+                if options.import == (folder == &data) || parent.is_some() {
+                    return Err("ambiguous batch location".into());
+                }
+                parent = Some(folder);
+            }
+        }
     }
-    let (parent, other) = if options.import {
-        (&watched, &data)
-    } else {
-        (&data, &watched)
-    };
-    if present(&other.join(batch))? {
-        return Err("ambiguous batch location".into());
-    }
-    check(parent, true)?;
+    let parent = parent.ok_or("missing batch")?;
     let path = parent.join(batch);
     check(&path, true)?;
     if apply && options.import && !stopped()? {
@@ -142,11 +144,29 @@ mod tests {
     }
 
     #[test]
+    fn legacy_cleanup_rejects_duplicate_batches() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("MusicBee.exe"), []).unwrap();
+        fs::create_dir_all(root.join("TestData/TestLibrary/Media")).unwrap();
+        let opts = Options::parse(&["1".into(), "--import".into()]).unwrap();
+        let path = create(root, &opts, true).unwrap();
+        let id = path.file_name().unwrap().to_str().unwrap();
+        let legacy = root.join("TestData/AutoImport").join(id);
+        fs::create_dir_all(&legacy).unwrap();
+        assert!(clean(root, id, true, || Ok(true)).is_err());
+        fs::remove_dir(&legacy).unwrap();
+        fs::rename(&path, &legacy).unwrap();
+        clean(root, id, true, || Ok(true)).unwrap();
+        assert!(!legacy.exists());
+    }
+
+    #[test]
     fn imported_cleanup_requires_stopped_player() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fs::write(root.join("MusicBee.exe"), []).unwrap();
-        fs::create_dir_all(root.join("TestData/AutoImport")).unwrap();
+        fs::create_dir_all(root.join("TestData/TestLibrary/Media")).unwrap();
         let opts = Options::parse(&["--preset".into(), "v2".into(), "--import".into()]).unwrap();
         let path = create(root, &opts, true).unwrap();
         let id = path.file_name().unwrap().to_str().unwrap();
@@ -155,7 +175,7 @@ mod tests {
         assert!(path.exists());
         clean(root, id, true, || Ok(true)).unwrap();
         assert!(!path.exists());
-        assert!(root.join("TestData/AutoImport").is_dir());
+        assert!(root.join("TestData/TestLibrary/Media").is_dir());
     }
 
     #[cfg(unix)]

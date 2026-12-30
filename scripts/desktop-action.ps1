@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$PortableRoot,
-    [Parameter(Mandatory)][ValidateSet('checktracks','waittracks','waitpreset','metrics','status','start','stop','restart','deploy')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('checktracks','waittracks','waitpreset','metrics','status','start','starttest','startnas','stop','restart','deploy')][string]$Action,
     [string]$Bundle,
+    [string]$LibraryDirectory,
     [ValidateSet('api','baseline','legacy')][string]$Mode = 'api',
     [string]$ReportSha256
 )
@@ -76,10 +77,14 @@ function Stop-Player {
     if (!$player.CloseMainWindow() -or !$player.WaitForExit(15000)) { throw 'MusicBee did not exit cleanly. Check its desktop window.' }
 }
 
-function Start-Player {
+function Start-Player([string]$Library) {
     $player = Get-Player
     if (!$player) {
-        Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName
+        $launch = @{FilePath=$exe.FullName; WorkingDirectory=$exe.DirectoryName}
+        if ($Library) { $launch.ArgumentList = '/Library="' + $Library + '"' }
+        Start-Process @launch
+    } elseif ($Library) {
+        throw 'MusicBee already running during library selection'
     }
     $deadline = [DateTime]::UtcNow.AddSeconds(35)
     do {
@@ -109,6 +114,9 @@ function Update-Player {
         }
         throw $failure
     }
+    try {
+        & $install -Complete -PortableRoot $PortableRoot -Bundle $saved.Backup -Report $saved.Report -ReportSha256 $saved.ReportSha256
+    } catch { Write-Warning "Plugin started but backup cleanup failed: $_" }
 }
 
 if ($Action -in 'checktracks','waittracks','waitpreset') {
@@ -154,6 +162,15 @@ if ($Action -eq 'metrics') { Get-Metrics; return }
 
 switch ($Action) {
     'start' { Start-Player }
+    { $_ -in 'starttest','startnas' } {
+        if ($Action -eq 'starttest' -and @([IO.DriveInfo]::GetDrives() | Where-Object DriveType -eq 'Network').Count) {
+            throw 'Disconnect mapped network drives before selecting the test library'
+        }
+        $database = Get-Item -LiteralPath (Join-Path $LibraryDirectory 'MusicBeeLibrary.mbl') -Force
+        if ($database.PSIsContainer -or ($database.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid library database' }
+        Stop-Player
+        Start-Player $database.DirectoryName
+    }
     'stop' { Stop-Player }
     'restart' { Stop-Player; Start-Player }
     'deploy' { Update-Player }

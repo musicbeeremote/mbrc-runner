@@ -15,6 +15,35 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Library {
+    Test,
+    Nas,
+}
+
+impl Library {
+    fn parse(value: &std::ffi::OsStr) -> Result<Self> {
+        match value.to_str() {
+            Some("test") => Ok(Self::Test),
+            Some("nas") => Ok(Self::Nas),
+            _ => Err("expected --library test or --library nas".into()),
+        }
+    }
+
+    fn directory(self, root: &Path) -> Result<std::path::PathBuf> {
+        let directory = root.join(match self {
+            Self::Test => "TestData/TestLibrary",
+            Self::Nas => "Library",
+        });
+        let database = directory.join("MusicBeeLibrary.mbl");
+        stage::check_ancestors(&database)?;
+        stage::check(&database, false)
+            .map_err(|_| "expected a local MusicBeeLibrary.mbl in the selected library")?;
+        Ok(directory)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
@@ -28,6 +57,9 @@ enum Request {
     Status {},
     Metrics {},
     Start {},
+    Library {
+        library: Library,
+    },
     Stop {},
     Restart {},
     Deploy {
@@ -50,6 +82,12 @@ impl Request {
             Self::Status {} => "status",
             Self::Metrics {} => "metrics",
             Self::Start {} => "start",
+            Self::Library {
+                library: Library::Test,
+            } => "starttest",
+            Self::Library {
+                library: Library::Nas,
+            } => "startnas",
             Self::Stop {} => "stop",
             Self::Restart {} => "restart",
             Self::Deploy { .. } => "deploy",
@@ -87,6 +125,12 @@ fn perform(destination: &str, args: &[OsString]) -> Result<Reply> {
         ),
         [op] if op == "metrics" => (Request::Metrics {}, None),
         [op] if op == "status" => (Request::Status {}, None),
+        [op, flag, value] if (op == "start" || op == "restart") && flag == "--library" => (
+            Request::Library {
+                library: Library::parse(value)?,
+            },
+            None,
+        ),
         [op] if op == "start" => (Request::Start {}, None),
         [op] if op == "stop" => (Request::Stop {}, None),
         [op] if op == "restart" => (Request::Restart {}, None),
@@ -265,6 +309,13 @@ fn execute(root: &Path, mut input: impl Read) -> Result<String> {
         Request::Deploy { .. } if state.managed() => {
             Err("restore the archived plugin before deploying a development build".into())
         }
+        Request::Library { library } => {
+            if state.managed() {
+                state.validate(root)?;
+            }
+            let directory = library.directory(root)?;
+            run_player(root, request.name(), state.mode(), &directory, None)
+        }
         Request::Start {} | Request::Restart {} if state.managed() => {
             state.validate(root)?;
             player(request.name(), state.mode())
@@ -287,7 +338,7 @@ fn run_player(
     root: &Path,
     action: &str,
     mode: &str,
-    staging: &Path,
+    directory: &Path,
     pin: Option<&str>,
 ) -> Result<String> {
     let exe = env::current_exe()?;
@@ -314,13 +365,16 @@ fn run_player(
         .arg(action)
         .arg("-Mode")
         .arg(mode);
+    if matches!(action, "starttest" | "startnas") {
+        command.arg("-LibraryDirectory").arg(directory);
+    }
     if matches!(action, "waittracks" | "waitpreset") {
-        command.arg("-Bundle").arg(staging);
+        command.arg("-Bundle").arg(directory);
     }
     if let Some(pin) = pin {
         command
             .arg("-Bundle")
-            .arg(staging)
+            .arg(directory)
             .arg("-ReportSha256")
             .arg(pin);
     }
@@ -337,12 +391,12 @@ fn run_player(
     if action == "metrics" {
         return crate::monitor::probe(stdout.trim(), mode);
     }
-    if matches!(action, "start" | "restart") {
+    if matches!(action, "start" | "restart" | "starttest" | "startnas") {
         if !stdout.trim().starts_with("ready pid=") {
             return Err("MusicBee stopped during startup".into());
         }
         if mode == "legacy" {
-            let reply = run_player(root, "metrics", mode, staging, None)?;
+            let reply = run_player(root, "metrics", mode, directory, None)?;
             if !legacy_ready(&reply)? {
                 return Err("legacy handshake failed".into());
             }
@@ -355,10 +409,50 @@ fn run_player(
 mod tests {
     use super::*;
     #[test]
+    fn selects_only_prepared_libraries() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Portable MusicBee");
+        fs::create_dir(&root).unwrap();
+        for (alias, folder, action) in [
+            ("test", "TestData/TestLibrary", "starttest"),
+            ("nas", "Library", "startnas"),
+        ] {
+            let library = Library::parse(alias.as_ref()).unwrap();
+            let request = Request::Library { library };
+            let json = serde_json::to_string(&request).unwrap();
+            assert_eq!(
+                serde_json::from_str::<Request>(&json).unwrap().name(),
+                action
+            );
+            let dir = root.join(folder);
+            fs::create_dir_all(&dir).unwrap();
+            assert!(library.directory(&root).is_err());
+            fs::write(dir.join("MusicBeeLibrary.mbl"), b"fixture").unwrap();
+            assert_eq!(library.directory(&root).unwrap(), dir);
+        }
+        assert!(Library::parse("../Library".as_ref()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_redirected_library_database() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir(root.join("Library")).unwrap();
+        fs::write(root.join("other"), b"fixture").unwrap();
+        std::os::unix::fs::symlink(root.join("other"), root.join("Library/MusicBeeLibrary.mbl"))
+            .unwrap();
+        assert!(Library::Nas.directory(root).is_err());
+    }
+
+    #[test]
     fn rejects_commands_paths_and_build_operations() {
         for value in [
             r#"{"action":"tracks","options":{"count":1,"import":false,"path":"other"}}"#,
             r#"{"action":"shell"}"#,
+            r#"{"action":"library","library":"../Library"}"#,
+            r#"{"action":"library","library":"test","path":"other"}"#,
+            r#"{"action":"starttest"}"#,
             r#"{"action":"start","path":"other"}"#,
             r#"{"version":4,"check":true}"#,
             r#"{"action":"deploy"}"#,
