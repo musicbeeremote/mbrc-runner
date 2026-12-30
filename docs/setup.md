@@ -475,6 +475,40 @@ mbrc-runner desktop "$desktop" restart
 mbrc-runner desktop "$desktop" stop
 ```
 
+### Select a prepared MusicBee library
+
+Update both runners and the Windows desktop script together. Each folder
+below is relative to the portable MusicBee root and must contain its own
+local `MusicBeeLibrary.mbl`. The client accepts only these two names.
+
+| Name | Database folder | Media |
+| --- | --- | --- |
+| `test` | `TestData\TestLibrary` | Monitored `TestData\TestLibrary\Media` |
+| `nas` | `Library` | Operator-managed read-only share |
+
+Disconnect the real share before selecting the disposable library.
+The test selection rejects mapped network drives. Direct UNC access
+can still exist. Confirm isolation separately.
+
+```sh
+mbrc-runner desktop @desktop start --library test
+```
+
+Check the active library and monitored folders in MusicBee before importing
+or changing tracks. Readiness only confirms that the player is responding.
+After testing, stop the player, reconnect the share in the tray and run
+
+```sh
+mbrc-runner desktop @desktop start --library nas
+```
+
+Both `start --library` and `restart --library` check the requested database,
+gracefully close any running portable player and launch MusicBee with
+`/Library="<folder>"`. This also restarts a player already using that
+library. Neither command changes drive mappings. Without the option,
+MusicBee chooses its usual startup library. If startup fails, inspect the
+desktop before retrying. There is no automatic switch back.
+
 ### Deploy a reviewed plugin
 
 The paired desktop operator can run code as the desktop user. Treat the
@@ -497,6 +531,32 @@ checks the local API. Save the printed backup path and digest. A failed
 startup triggers a restoration attempt. If MusicBee cannot exit gracefully,
 close it manually and use the [recovery instructions](isolation.md#update-an-existing-portable-test-plugin-unreleased).
 After a disconnect, inspect status and backups before retrying.
+
+### Manage deployment backups
+
+Desktop deployments store the previous plugin files in
+`.mbrc-backups\MBRC-Backup-<id>` under the portable root. After MusicBee
+passes readiness, the runner removes duplicate staging files and keeps
+the three most recent confirmed backups. Copy any backup you need longer
+to separate storage and keep its printed restore digest. Failed, interrupted
+and unconfirmed manual updates stay outside rotation. A cleanup warning
+does not undo a successful deployment. Inspect the backups before retrying.
+The plugin archive and version settings remain separate.
+
+Older top-level `MBRC-Backup-*` folders have no readiness record. Close
+MusicBee and keep the desktop helper idle. As the limited desktop user,
+set `$install` and `$portable` to the runner and portable directories.
+Review the list and enter one exact folder name you no longer need.
+
+```powershell
+Get-ChildItem -LiteralPath $portable -Directory -Filter 'MBRC-Backup-*'
+$name = Read-Host 'Backup folder name'
+& "$install\scripts\install-plugin.ps1" -PortableRoot $portable -RemoveLegacy $name -WhatIf
+```
+
+Check the preview path before repeating without `-WhatIf`. Removal checks
+the receipt, all three plugin hashes and matching staging copies. Leave
+incomplete or unexpected folders for manual recovery.
 
 ### Compare plugin versions
 
