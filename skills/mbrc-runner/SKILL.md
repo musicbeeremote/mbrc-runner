@@ -81,11 +81,18 @@ Do not interrupt another session. Skip transitions already satisfied.
 | --- | --- |
 | Inspect the current state | `mbrc-runner desktop @desktop plugin status` |
 | Start the current selection | `mbrc-runner desktop @desktop start` |
+| Open the prepared disposable library | `mbrc-runner desktop @desktop start --library test` |
+| Open the prepared NAS library | `mbrc-runner desktop @desktop start --library nas` |
 | Stop the player gracefully | `mbrc-runner desktop @desktop stop` |
 | Exercise reconnection | `mbrc-runner desktop @desktop restart` |
 | Run without the Remote plugin | `mbrc-runner desktop @desktop plugin archive` |
 | Use a prepared version, for example v1.5.0 | `mbrc-runner desktop @desktop plugin select v1.5.0` |
 | Return to the archived original | `mbrc-runner desktop @desktop plugin restore` |
+
+Explicit library selection restarts a running player. Use only the requested
+library with the share already disconnected for test or connected for NAS.
+Readiness does not identify the active library. Confirm isolation separately
+before changing tracks.
 
 Version switches start MusicBee. Use only the requested version. If selection
 fails, report the error without trying another source or version. Restore

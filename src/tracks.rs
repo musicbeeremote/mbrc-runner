@@ -297,6 +297,14 @@ fn generate_file(folder: &Path, album: &str, opts: &Options, i: u32) -> Result<P
     Ok(path)
 }
 
+fn monitored_media(data: &Path) -> Result<PathBuf> {
+    let library = data.join("TestLibrary");
+    if crate::stage::present(&library)? {
+        check(&library, true)?;
+    }
+    Ok(library.join("Media"))
+}
+
 pub fn create(root: &Path, opts: &Options, remote: bool) -> Result<PathBuf> {
     opts.validate()?;
     let data = portable_data(root)?;
@@ -304,14 +312,14 @@ pub fn create(root: &Path, opts: &Options, remote: bool) -> Result<PathBuf> {
         fs::create_dir(&data)?
     }
     check(&data, true)?;
-    let watched = data.join("AutoImport");
+    let watched = monitored_media(&data)?;
     if opts.import {
         check(&watched, true)
-            .map_err(|_| "prepare TestData/AutoImport in the disposable library first")?;
+            .map_err(|_| "prepare TestData/TestLibrary/Media in the disposable library first")?;
     }
     if remote {
         let mut batches = 0;
-        for folder in [&data, &watched] {
+        for folder in [&data, &watched, &data.join("AutoImport")] {
             if !folder.try_exists()? {
                 continue;
             }
@@ -412,8 +420,10 @@ mod tests {
         ])
         .unwrap();
         assert!(create(root, &opts, true).is_err());
-        let watched = root.join("TestData/AutoImport");
-        fs::create_dir(&watched).unwrap();
+        fs::create_dir(root.join("TestData/AutoImport")).unwrap();
+        assert!(create(root, &opts, true).is_err());
+        let watched = root.join("TestData/TestLibrary/Media");
+        fs::create_dir_all(&watched).unwrap();
         let batch = create(root, &opts, true).unwrap();
         assert_eq!(batch.parent(), Some(watched.as_path()));
         let album = batch.file_name().unwrap().to_str().unwrap();
@@ -492,7 +502,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         File::create(root.join("MusicBee.exe")).unwrap();
-        fs::create_dir_all(root.join("TestData/AutoImport")).unwrap();
+        fs::create_dir_all(root.join("TestData/TestLibrary/Media")).unwrap();
         let opts = Options::parse(&[
             "2".into(),
             "--format".into(),
@@ -563,6 +573,19 @@ mod tests {
         assert_eq!(&wav[40..44], &529200u32.to_le_bytes());
         assert!(wav[44..].iter().all(|b| *b == 0));
     }
+    #[cfg(unix)]
+    #[test]
+    fn rejects_redirected_library() {
+        let root = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        File::create(root.path().join("MusicBee.exe")).unwrap();
+        fs::create_dir(root.path().join("TestData")).unwrap();
+        fs::create_dir(other.path().join("Media")).unwrap();
+        std::os::unix::fs::symlink(other.path(), root.path().join("TestData/TestLibrary")).unwrap();
+        let opts = Options::parse(&["1".into(), "--import".into()]).unwrap();
+        assert!(create(root.path(), &opts, true).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn rejects_redirected_test_data() {
