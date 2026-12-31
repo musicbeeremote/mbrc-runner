@@ -13,7 +13,20 @@ For a VM with a media library, [separate the broker, builder and test desktop](d
 
 [Set up the desktop companion](docs/setup.md#guided-windows-setup) to control the portable test player and deploy reviewed builds.
 
-## What's new in v0.7.0
+## What's new in v0.8.0
+
+- [Select a prepared library](docs/setup.md#select-a-prepared-musicbee-library)
+  with `mbrc-runner desktop @desktop start --library test` or `--library nas`.
+  Selection restarts a running player. Disconnect the NAS before testing
+  and confirm the active library before making changes.
+- Update both runners and change the disposable library's monitored folder
+  from `TestData/AutoImport` to `TestData/TestLibrary/Media` before using
+  [automatic import](docs/isolation.md#disposable-tracks).
+- [Manage deployment backups](docs/setup.md#manage-deployment-backups).
+  The runner keeps the three most recent confirmed backups and preserves
+  failed or interrupted deployments for recovery.
+
+## Added in v0.7.0
 
 - [Verify runner updates](docs/release.md#updating-an-installed-runner) from
   the Windows tray or run `mbrc-runner update --check` on Linux.
